@@ -6,6 +6,7 @@ const { parseScreenshotName } = require('./filename-parser');
 
 const SCREENSHOT_EXT = /\.(png|jpg|jpeg)$/i;
 const MAX_POINTS = 2000;
+const EMPTY_DIR_ERROR = 'В папке нет скриншотов Tarkov с координатами в имени';
 
 let watcher = null;
 let watchDir = null;
@@ -104,6 +105,8 @@ function mergePoint(pt) {
   else state.points[i] = pt;
   sortPoints();
   state.lastName = state.points.length ? state.points[state.points.length - 1].name : null;
+  // появились координаты — сообщение о пустой папке больше не актуально
+  if (state.points.length && state.error === EMPTY_DIR_ERROR) state.error = null;
 }
 
 function scheduleUpdate() {
@@ -123,7 +126,7 @@ function scanFull(dir) {
   state.scanning = false;
   state.error = pts.length ? null : (state.error || null);
   if (!pts.length && !state.error) {
-    state.error = 'В папке нет скриншотов Tarkov с координатами в имени';
+    state.error = EMPTY_DIR_ERROR;
   }
   state.lastName = state.points.length ? state.points[state.points.length - 1].name : null;
   emit();

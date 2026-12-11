@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   mapsDir: () => ipcRenderer.invoke('maps:dir'),
   mapsStatus: (files) => ipcRenderer.invoke('maps:status', files),
   mapsDownload: (files) => ipcRenderer.invoke('maps:download', files),
+  mapsRaster: (file) => ipcRenderer.invoke('maps:raster', file),
   onMapsProgress: (cb) => {
     const h = (_e, p) => cb(p);
     ipcRenderer.on('maps:progress', h);
@@ -31,9 +32,11 @@ contextBridge.exposeInMainWorld('api', {
   },
 
   openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
+  openExternal: (u) => ipcRenderer.invoke('shell:openExternal', u),
 
   appVersion: () => ipcRenderer.invoke('app:version'),
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  checkUpdatesAuto: () => ipcRenderer.invoke('app:checkUpdatesAuto'),
   downloadUpdate: (url) => ipcRenderer.invoke('app:downloadUpdate', url),
   installUpdate: (file) => ipcRenderer.invoke('app:installUpdate', file),
   onUpdateProgress: (cb) => {

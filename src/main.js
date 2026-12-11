@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
+const { compareVersions, countNewer } = require('./updates');
 
 // Имя приложения задаёт каталог настроек. Без него Electron кладёт данные
 // в общий профиль "Electron" и настройки не находятся при повторном запуске.
@@ -28,14 +29,18 @@ function findScreenshotsDir() {
   cands.push(path.join(home, 'OneDrive', 'Documents', 'Escape from Tarkov', 'Screenshots'));
   cands.push(path.join(home, 'Documents', 'Escape from Tarkov', 'Screenshots'));
 
+  // Пустая папка — тоже папка: игрок может сделать скриншот позже.
+  // Поэтому существующий каталог годится, а непустой имеет приоритет.
+  let empty = '';
   for (const dir of cands) {
     try {
-      if (!dir || !fs.existsSync(dir)) continue;
+      if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
       const has = fs.readdirSync(dir).some(f => /\.(png|jpe?g)$/i.test(f));
       if (has) return dir;
+      if (!empty) empty = dir;
     } catch { continue; }
   }
-  return saved || '';
+  return empty;
 }
 
 function createWindow() {
@@ -176,8 +181,38 @@ ipcMain.handle('screenshots:deleteAll', async (_e, dir) => {
 
 const APP_INFO = require(path.join(__dirname, '..', 'package.json'));
 
+// Запрос JSON к API GitHub
+function githubJson(apiPath) {
+  return new Promise((resolve, reject) => {
+    const req = https.get({
+      hostname: 'api.github.com',
+      path: apiPath,
+      headers: { 'User-Agent': 'TarkovMapEnhanced', Accept: 'application/vnd.github+json' }
+    }, r => {
+      const bufs = [];
+      r.on('data', c => bufs.push(c));
+      r.on('end', () => {
+        if (r.statusCode !== 200) return reject(new Error('GitHub вернул ' + r.statusCode));
+        try { resolve(JSON.parse(Buffer.concat(bufs).toString())); }
+        catch (e) { reject(new Error('Некорректный ответ GitHub')); }
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(12000, () => { req.destroy(new Error('Таймаут')); });
+  });
+}
+
+// Версия приложения: 4-я часть (номер фикса) хранится отдельно, потому что
+// electron-builder принимает только SemVer из трёх чисел.
+function displayVersion() {
+  const base = APP_INFO.version || '1.0.0';
+  const fix = parseInt(APP_INFO.fixVersion, 10) || 0;
+  return fix ? `${base}.${String(fix).padStart(2, '0')}` : base;
+}
+
 ipcMain.handle('app:version', () => ({
   version: APP_INFO.version || '1.0.0',
+  displayVersion: displayVersion(),
   name: APP_INFO.productName || 'Tarkov Map Enhanced',
   author: (APP_INFO.author && APP_INFO.author.name) || 'SuslikGT',
   license: APP_INFO.license || 'MIT'
@@ -186,7 +221,7 @@ ipcMain.handle('app:version', () => ({
 ipcMain.handle('app:checkUpdate', async () => {
   const OWNER = 'SuslikGT';
   const REPO = 'tarkov-map-enhanced';
-  const current = (require(path.join(__dirname, '..', 'package.json')).version) || '1.0.0';
+  const current = displayVersion();
   try {
     const data = await new Promise((resolve, reject) => {
       const req = https.get({
@@ -223,6 +258,31 @@ ipcMain.handle('app:checkUpdate', async () => {
     };
   } catch (e) {
     return { ok: false, current, error: e.message };
+  }
+});
+
+// Автопроверка: сколько обновлений вышло после текущей версии
+ipcMain.handle('app:checkUpdatesAuto', async () => {
+  const current = displayVersion();
+  try {
+    const releases = await githubJson('/repos/SuslikGT/tarkov-map-enhanced/releases?per_page=30');
+    const info = countNewer(releases, current);
+    const rel = info.release;
+    // установщик предпочтительнее portable
+    const asset = rel && ((rel.assets || []).find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
+      || (rel.assets || []).find(a => /\.exe$/i.test(a.name)));
+    return {
+      ok: true,
+      current,
+      count: info.count,
+      latest: info.latest,
+      page: rel ? rel.html_url : null,
+      downloadUrl: asset ? asset.browser_download_url : null,
+      size: asset ? asset.size : 0,
+      notes: rel ? (rel.body || '') : ''
+    };
+  } catch (e) {
+    return { ok: false, current, count: 0, error: e.message };
   }
 });
 
@@ -280,18 +340,13 @@ ipcMain.handle('app:installUpdate', async (_e, file) => {
   }
 });
 
-function compareVersions(a, b) {
-  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
-  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const x = pa[i] || 0, y = pb[i] || 0;
-    if (x > y) return 1;
-    if (x < y) return -1;
-  }
-  return 0;
-}
-
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));
+
+ipcMain.handle('shell:openExternal', (_e, url) => {
+  if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//.test(String(url || ''))) return false;
+  shell.openExternal(String(url));
+  return true;
+});
 
 // ---------- качество карт ----------
 const MAPS_OWNER = 'SuslikGT';
@@ -306,9 +361,14 @@ function mapsDir() {
 
 function localMapPath(file) {
   const safe = path.basename(String(file || ''));
-  if (!safe || !/\.svg$/i.test(safe)) return null;
+  if (!safe || !/\.(svg|png)$/i.test(safe)) return null;
   const p = path.join(mapsDir(), safe);
   return fs.existsSync(p) ? p : null;
+}
+
+// SVG-оригиналы и растровые карты 8K лежат в разных релизах
+function tagFor(file) {
+  return /\.png$/i.test(String(file || '')) ? 'maps-v2' : 'maps-v1';
 }
 
 function fetchToFile(url, dest, onProgress) {
@@ -358,7 +418,7 @@ ipcMain.handle('maps:status', (_e, files) => {
 ipcMain.handle('maps:download', async (_e, files) => {
   const list = (Array.isArray(files) ? files : [])
     .map(f => path.basename(String(f || '')))
-    .filter(f => /\.svg$/i.test(f));
+    .filter(f => /\.(svg|png)$/i.test(f));
   const results = [];
   for (let i = 0; i < list.length; i++) {
     const file = list[i];
@@ -366,15 +426,19 @@ ipcMain.handle('maps:download', async (_e, files) => {
       if (win && !win.isDestroyed()) win.webContents.send('maps:progress', payload);
     };
     if (localMapPath(file)) { results.push({ file, ok: true, skipped: true }); continue; }
-    const url = `https://github.com/${MAPS_OWNER}/${MAPS_REPO}/releases/download/${MAPS_TAG}/${encodeURIComponent(file)}`;
+    const url = `https://github.com/${MAPS_OWNER}/${MAPS_REPO}/releases/download/${tagFor(file)}/${encodeURIComponent(file)}`;
     const dest = path.join(mapsDir(), file);
     send({ file, index: i, total: list.length, phase: 'start' });
     try {
       await fetchToFile(url, dest, (got, total) => {
         send({ file, index: i, total: list.length, phase: 'progress', got, bytes: total, percent: total ? Math.round(got / total * 100) : 0 });
       });
-      const head = fs.readFileSync(dest, 'utf8').slice(0, 300);
-      if (!/<svg/i.test(head)) {
+      const buf = fs.readFileSync(dest);
+      const isPng = /\.png$/i.test(file);
+      const valid = isPng
+        ? buf.length > 8 && buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG'
+        : /<svg/i.test(buf.toString('utf8', 0, 300));
+      if (!valid) {
         fs.unlinkSync(dest);
         throw new Error('файл повреждён');
       }
@@ -387,6 +451,13 @@ ipcMain.handle('maps:download', async (_e, files) => {
     }
   }
   return { ok: results.every(r => r.ok), results };
+});
+
+// Растровая карта 8K отдаётся в интерфейс как data URL
+ipcMain.handle('maps:raster', (_e, file) => {
+  const p = localMapPath(String(file || ''));
+  if (!p || !/\.png$/i.test(p)) return null;
+  return 'data:image/png;base64,' + fs.readFileSync(p).toString('base64');
 });
 
 ipcMain.handle('map:readSvg', (_e, file) => {

@@ -237,6 +237,7 @@ async function boot() {
     setQualityBar(Math.round((base + part) / p.total * 100));
   });
   updateQualityState();
+  startAutoUpdateCheck();
 
   if (S.settings.screenshotsDir) {
     el('folderPath').textContent = S.settings.screenshotsDir;
@@ -265,8 +266,94 @@ function mapQuality() {
   return q === 'lazy' || q === 'full' ? q : 'compact';
 }
 
-function allSvgFiles() {
-  return Object.values(S.maps || {}).map(m => m && m.svgFile).filter(Boolean);
+// ---------- автоуведомление об обновлениях ----------
+const UPDATE_NOTIFY_FROM = 2;   // сообщаем, когда вышло два обновления и больше
+let autoUpdateTimer = null;
+
+function plural(n, one, few, many) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+function showUpdateBanner(info) {
+  const banner = el('updateBanner');
+  if (!banner) return;
+  const text = el('updateBannerText');
+  const download = el('updateBannerDownload');
+  const open = el('updateBannerOpen');
+  const hide = el('updateBannerHide');
+
+  const setText = value => { if (text) text.textContent = value; };
+  setText('Вышла актуальная версия ' + (info.latest || '—'));
+  banner.hidden = false;
+
+  if (open) open.onclick = () => { if (info.page) window.api.openExternal(info.page); };
+  if (hide) hide.onclick = () => { banner.hidden = true; };
+
+  if (download) {
+    download.hidden = !info.downloadUrl;
+    download.disabled = false;
+    download.textContent = 'Скачать';
+    download.onclick = async () => {
+      if (!info.downloadUrl) return;
+      download.disabled = true;
+      download.textContent = 'Скачиваю…';
+      setText('Скачиваю версию ' + info.latest);
+      const off = window.api.onUpdateProgress(p => {
+        const pct = p && p.percent != null ? p.percent : null;
+        if (pct != null) {
+          setText('Скачиваю версию ' + info.latest + ' — ' + pct + '%');
+          download.textContent = pct + '%';
+        }
+      });
+      try {
+        const res = await window.api.downloadUpdate(info.downloadUrl);
+        if (res && res.ok) {
+          setText('Версия ' + info.latest + ' скачана');
+          download.textContent = 'Установить';
+          download.disabled = false;
+          download.onclick = () => window.api.installUpdate(res.file);
+        } else {
+          setText('Не удалось скачать: ' + ((res && res.error) || 'ошибка'));
+          download.textContent = 'Повторить';
+          download.disabled = false;
+        }
+      } catch (e) {
+        setText('Не удалось скачать: ' + e.message);
+        download.textContent = 'Повторить';
+        download.disabled = false;
+      } finally {
+        if (off) off();
+      }
+    };
+  }
+}
+
+async function checkAutoUpdates() {
+  try {
+    const r = await window.api.checkUpdatesAuto();
+    if (r && r.ok && r.count >= UPDATE_NOTIFY_FROM) showUpdateBanner(r);
+  } catch { /* молча: нет сети — не повод мешать работе */ }
+}
+
+function startAutoUpdateCheck() {
+  checkAutoUpdates();
+  if (autoUpdateTimer) clearInterval(autoUpdateTimer);
+  autoUpdateTimer = setInterval(checkAutoUpdates, 6 * 60 * 60 * 1000);
+}
+
+function pngName(svgFile) {
+  if (!svgFile) return null;
+  return String(svgFile).replace(/\.svg$/i, '.png');
+}
+
+function allRasterFiles() {
+  return Object.values(S.maps || {})
+    .map(m => (m && m.svgFile ? pngName(m.svgFile) : null))
+    .filter(Boolean);
 }
 
 function setQualityBar(percent) {
@@ -281,14 +368,14 @@ function setQualityBar(percent) {
 async function updateQualityState() {
   const state = el('qualityState');
   if (!state) return null;
-  const files = allSvgFiles();
+  const files = allRasterFiles();
   const st = await window.api.mapsStatus(files);
   S.mapsDirectory = st.dir || '';
   S.mapsDownloaded = {};
   for (const f of (st.files || [])) S.mapsDownloaded[f.file] = f.downloaded;
   const done = (st.files || []).filter(f => f.downloaded).length;
   const q = mapQuality();
-  const cur = S.maps[S.mapId] && S.maps[S.mapId].svgFile;
+  const cur = S.maps[S.mapId] && pngName(S.maps[S.mapId].svgFile);
   const curDone = cur && S.mapsDownloaded[cur];
 
   state.classList.remove('ok', 'err', 'work');
@@ -310,42 +397,103 @@ async function downloadMaps(files) {
   const list = (files || []).filter(Boolean);
   if (!list.length) return { ok: true, results: [] };
   const state = el('qualityState');
-  if (state) { state.className = 'quality-state work'; state.textContent = 'Скачиваю карты с GitHub…'; }
+
+  // всегда сначала проверяем, что уже лежит на диске, и качаем только недостающее
+  const st = await window.api.mapsStatus(list);
+  const present = new Set((st.files || []).filter(f => f.downloaded).map(f => f.file));
+  const missing = list.filter(f => !present.has(f));
+  const skipped = list.filter(f => present.has(f)).map(f => ({ file: f, ok: true, skipped: true }));
+
+  if (!missing.length) {
+    await updateQualityState();
+    if (state) {
+      state.className = 'quality-state ok';
+      state.textContent = 'Все карты уже на месте (' + list.length + ' из ' + list.length + '), скачивать нечего.';
+    }
+    return { ok: true, results: skipped };
+  }
+
+  if (state) {
+    state.className = 'quality-state work';
+    state.textContent = 'Проверил: не хватает ' + missing.length + ' из ' + list.length + '. Скачиваю…';
+  }
   setQualityBar(1);
   let res;
   try {
-    res = await window.api.mapsDownload(list);
+    res = await window.api.mapsDownload(missing);
   } catch (e) {
     if (state) { state.className = 'quality-state err'; state.textContent = 'Ошибка загрузки: ' + e.message; }
     setQualityBar(0);
-    return { ok: false, results: [] };
+    return { ok: false, results: skipped };
   }
   setQualityBar(0);
+  const results = skipped.concat(res.results || []);
   await updateQualityState();
-  const failed = (res.results || []).filter(r => !r.ok);
+  const failed = results.filter(r => !r.ok);
+  const downloadedNow = results.filter(r => r.ok && !r.skipped).length;
   if (state) {
     if (failed.length) {
       state.className = 'quality-state err';
-      state.textContent = 'Не удалось скачать ' + failed.length + ' из ' + list.length + ': '
+      state.textContent = 'Не удалось скачать ' + failed.length + ' из ' + missing.length + ': '
         + failed.map(f => f.file).join(', ') + (failed[0].error ? ' (' + failed[0].error + ')' : '');
     } else {
       state.className = 'quality-state ok';
-      state.textContent = 'Готово: ' + (res.results || []).filter(r => !r.skipped).length + ' карт скачано в максимальном качестве.';
+      state.textContent = 'Готово: скачано ' + downloadedNow
+        + (skipped.length ? ', уже было ' + skipped.length : '') + '.';
     }
   }
-  return res;
+  return { ok: !failed.length, results };
 }
 
 async function ensureMapQuality(id) {
   const map = S.maps[id];
   if (!map || !map.svgFile) return false;
   if (mapQuality() === 'compact') return false;
-  const st = await window.api.mapsStatus([map.svgFile]);
+  const png = pngName(map.svgFile);
+  const st = await window.api.mapsStatus([png]);
   if (st.files && st.files[0] && st.files[0].downloaded) return false;
-  const res = await downloadMaps([map.svgFile]);
+  const res = await downloadMaps([png]);
   const ok = !!(res.results && res.results[0] && res.results[0].ok);
   if (ok) await selectMap(id, { noFetch: true });
   return ok;
+}
+
+// ---------- растровая карта 8K ----------
+async function applyRaster(map, W, H) {
+  const old = el('mapRaster');
+  if (old) old.remove();
+  updateRasterVisibility();
+  if (!map || !map.svgFile) return;
+  if (mapQuality() === 'compact') return;
+
+  const data = await window.api.mapsRaster(pngName(map.svgFile));
+  if (!data) return;
+  // могли успеть переключить карту, пока читался файл
+  if (S.mapId !== map.id) return;
+
+  const img = document.createElement('img');
+  img.id = 'mapRaster';
+  img.className = 'map-raster';
+  img.alt = '';
+  img.src = data;
+  img.style.width = W + 'px';
+  img.style.height = H + 'px';
+  const world = el('world');
+  const layer = el('mapLayer');
+  if (!world || !layer) return;
+  world.insertBefore(img, layer);
+  updateRasterVisibility();
+}
+
+// PNG содержит только основной этаж, поэтому на верхних этажах показываем схему
+function updateRasterVisibility() {
+  const img = el('mapRaster');
+  const layer = el('mapLayer');
+  if (!layer) return;
+  if (!img) { layer.style.visibility = ''; return; }
+  const onMain = !S.floors || S.floors.length <= 1 || S.floor === 0;
+  img.style.display = onMain ? 'block' : 'none';
+  layer.style.visibility = onMain ? 'hidden' : 'visible';
 }
 
 // ---------- карта ----------
@@ -401,6 +549,7 @@ async function selectMap(id, opts) {
   window.api.settingsSet({ lastMap: id });
   fitView();
   refilterPoints();
+  applyRaster(map, W, H);
   if (!(opts && opts.noFetch)) ensureMapQuality(id);
 }
 
@@ -494,6 +643,7 @@ function setFloor(i) {
     const g = svg.querySelector('#' + CSS.escape(f.id));
     if (g) g.style.display = (f.id === active) ? '' : 'none';
   }
+  updateRasterVisibility();
   draw();
 }
 
@@ -1343,7 +1493,7 @@ function hideTip() {
 async function setupAbout() {
   try {
     const info = await window.api.appVersion();
-    const v = info && info.version ? info.version : '1.0.0';
+    const v = (info && (info.displayVersion || info.version)) || '1.0.0';
     const inTop = el('appVersion');
     if (inTop) inTop.textContent = 'v' + v;
     const inAbout = el('aboutVersion');
@@ -1606,12 +1756,17 @@ function bindUI() {
       S.settings.mapQuality = v;
       window.api.settingsSet({ mapQuality: v });
       await updateQualityState();
-      if (v === 'lazy') ensureMapQuality(S.mapId);
-      else if (v === 'full') downloadMaps(allSvgFiles());
+      if (v === 'lazy') await ensureMapQuality(S.mapId);
+      else if (v === 'full') await downloadMaps(allRasterFiles());
+      // режим мог смениться без скачивания — перерисовываем открытую карту
+      await selectMap(S.mapId, { noFetch: true });
     };
   });
   if (el('btnMapDownload')) {
-    el('btnMapDownload').onclick = () => downloadMaps(allSvgFiles());
+    el('btnMapDownload').onclick = async () => {
+      await downloadMaps(allRasterFiles());
+      await selectMap(S.mapId, { noFetch: true });
+    };
   }
   if (el('btnMapFolder')) {
     el('btnMapFolder').onclick = async () => {
