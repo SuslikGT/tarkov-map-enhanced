@@ -35,6 +35,7 @@
       <span class="dot"></span><span id="statusText">Слежение выключено</span>
     </div>
 
+    <button class="btn ghost" id="btnTree" title="Древо заданий">Древо</button>
     <button class="btn ghost" id="btnTasks" title="Задания">Задания</button>
     <button class="btn ghost" id="btnSettings" title="Настройки">Настройки</button>
   </header>
@@ -210,6 +211,10 @@
   </div>
 </div>
 
+<div class="shot-viewer" id="shotViewer" hidden>
+  <img id="shotViewerImg" alt="">
+</div>
+
 <script src="containers.js"></script>
 <div class="modal" id="tasksModal" hidden>
   <div class="modal-card wide">
@@ -225,6 +230,12 @@
           <option value="3">LL3</option>
           <option value="4">LL4</option>
         </select>
+        <select id="taskSort">
+          <option value="trader">По торговцу</option>
+          <option value="level">По уровню</option>
+          <option value="name">По названию</option>
+          <option value="status">Сначала невыполненные</option>
+        </select>
         <label class="tasks-hide"><input type="checkbox" id="taskHideDone" checked> скрыть выполненные</label>
       </div>
       <button class="btn ghost small" id="btnCloseTasks">Закрыть</button>
@@ -232,6 +243,58 @@
     <div class="modal-body tasks-body">
       <div class="tasks-summary" id="tasksSummary"></div>
       <div class="tasks-list" id="tasksList"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="treeModal" hidden>
+  <div class="modal-card tree-modal-card">
+    <div class="modal-head">
+      <h3>Древо заданий</h3>
+      <label class="tree-hide"><input type="checkbox" id="treeHideDone"> скрыть выполненные</label>
+      <label class="tree-search"><input type="search" id="treeSearch" placeholder="Поиск по названию"></label>
+      <div class="tree-zoom">
+        <button class="btn ghost small" id="treeZoomOut" title="Уменьшить">−</button>
+        <button class="btn ghost small" id="treeZoomIn" title="Увеличить">+</button>
+        <button class="btn ghost small" id="treeFit" title="Вписать в окно">Вписать</button>
+      </div>
+      <button class="btn ghost small" id="btnCloseTree">Закрыть</button>
+    </div>
+    <div class="modal-body tree-body">
+      <div class="tree-wrap" id="treeBody"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="taskDetailsModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3 id="tdName">Задание</h3>
+      <button class="btn ghost small" id="btnCloseTaskDetails">Закрыть</button>
+    </div>
+    <div class="modal-body task-details">
+      <div class="td-meta" id="tdMeta"></div>
+      <div class="td-desc" id="tdDesc"></div>
+      <div class="td-block">
+        <h4>Как выполнять</h4>
+        <ul class="td-objectives" id="tdObjectives"></ul>
+      </div>
+      <div class="td-block" id="tdGuideBlock" hidden>
+        <h4>Прохождение</h4>
+        <div class="td-guide" id="tdGuide"></div>
+      </div>
+      <div class="td-block" id="tdShotsBlock" hidden>
+        <h4>Скриншоты мест</h4>
+        <div class="td-shots" id="tdShots"></div>
+      </div>
+      <div class="td-block">
+        <h4>Награда</h4>
+        <ul class="td-rewards" id="tdRewards"></ul>
+      </div>
+      <div class="td-actions">
+        <label class="td-done"><input type="checkbox" id="tdDone"> выполнено</label>
+        <button class="btn small" id="tdWiki">Открыть вики</button>
+      </div>
     </div>
   </div>
 </div>

@@ -41,7 +41,9 @@
       "assets/**/*",
       "data/game-data.json",
       "data/maps-full.json",
-      "package.json"
+      "package.json",
+      "data/tasks-full.json",
+      "data/quest-tree.json"
     ],
     "asar": true,
     "win": {
@@ -84,5 +86,5 @@
       }
     ]
   },
-  "fixVersion": 10
+  "fixVersion": 15
 }

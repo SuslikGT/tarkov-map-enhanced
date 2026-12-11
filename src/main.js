@@ -117,6 +117,18 @@ ipcMain.handle('data:mapsFull', () => {
   return JSON.parse(fs.readFileSync(p, 'utf8'));
 });
 
+ipcMain.handle('data:tasksFull', () => {
+  const p = path.join(__dirname, '..', 'data', 'tasks-full.json');
+  if (!fs.existsSync(p)) return null;
+  return JSON.parse(fs.readFileSync(p, 'utf8'));
+});
+
+ipcMain.handle('data:questTree', () => {
+  const p = path.join(__dirname, '..', 'data', 'quest-tree.json');
+  if (!fs.existsSync(p)) return null;
+  return JSON.parse(fs.readFileSync(p, 'utf8'));
+});
+
 ipcMain.handle('assets:marker', (_e, file) => {
   const safe = path.basename(String(file || ''));
   const p = path.join(__dirname, '..', 'assets', 'markers', safe);
@@ -343,7 +355,8 @@ ipcMain.handle('app:installUpdate', async (_e, file) => {
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));
 
 ipcMain.handle('shell:openExternal', (_e, url) => {
-  if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//.test(String(url || ''))) return false;
+  const allowed = /^https:\/\/(github\.com|objects\.githubusercontent\.com|escapefromtarkov\.fandom\.com)\//;
+  if (!allowed.test(String(url || ''))) return false;
   shell.openExternal(String(url));
   return true;
 });
@@ -458,6 +471,28 @@ ipcMain.handle('maps:raster', (_e, file) => {
   const p = localMapPath(String(file || ''));
   if (!p || !/\.png$/i.test(p)) return null;
   return 'data:image/png;base64,' + fs.readFileSync(p).toString('base64');
+});
+
+// Скриншоты заданий: скачиваем с CDN источника и кэшируем рядом с настройками
+ipcMain.handle('quest:image', async (_e, url) => {
+  const u = String(url || '');
+  if (!/^https:\/\/cdn\.tarkov\.help\//.test(u)) return null;
+  const dir = path.join(app.getPath('userData'), 'quest-images');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch { return null; }
+  const ext = (u.match(/\.(webp|png|jpe?g)(\?|$)/i) || [])[1] || 'jpg';
+  const name = require('crypto').createHash('sha1').update(u).digest('hex') + '.' + ext.toLowerCase();
+  const file = path.join(dir, name);
+  try {
+    if (!fs.existsSync(file)) await fetchToFile(u, file, null);
+    const buf = fs.readFileSync(file);
+    if (!buf.length || buf.length > 12 * 1024 * 1024) return null;
+    const mime = ext.toLowerCase() === 'png' ? 'image/png'
+      : ext.toLowerCase() === 'webp' ? 'image/webp' : 'image/jpeg';
+    return 'data:' + mime + ';base64,' + buf.toString('base64');
+  } catch {
+    try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch {}
+    return null;
+  }
 });
 
 ipcMain.handle('map:readSvg', (_e, file) => {

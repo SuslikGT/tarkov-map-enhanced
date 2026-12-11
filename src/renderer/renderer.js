@@ -216,7 +216,9 @@ async function boot() {
   S.maps = data.maps;
   S.containerIcons = (window.CONTAINER_ICONS || {});
   S.quests = data.quests || {};
-  S.tasks = data.tasks || [];
+  const tasksFull = await window.api.loadTasksFull();
+  S.tasks = (tasksFull && tasksFull.tasks && tasksFull.tasks.length) ? tasksFull.tasks : (data.tasks || []);
+  S.questTree = await window.api.loadQuestTree();
   S.settings = await window.api.settingsAll();
   S.trailMax = S.settings.trailMax || 60;
   if (!S.settings.layerOn) S.settings.layerOn = Object.assign({}, DEFAULT_LAYERS);
@@ -229,6 +231,7 @@ async function boot() {
   await selectMap(S.settings.lastMap && S.maps[S.settings.lastMap] ? S.settings.lastMap : 'customs');
 
   buildFilters();
+  fillTaskTraders();
   window.api.onScreenshots(payload => onScreenshots(payload));
   window.api.onMapsProgress(p => {
     if (!p || !p.total) return;
@@ -1561,6 +1564,145 @@ function saveCompleted(patch) {
   window.api.settingsSet({ completedTasks: S.settings.completedTasks });
 }
 
+function taskTitle(t) {
+  return (t && (t.nameRu || t.name)) || 'Без названия';
+}
+
+// ключ задания: id из каталога, а для узлов дерева без id — по slug
+function questKey(t) {
+  if (!t) return '';
+  return t.id || ('q:' + (t.slug || t.code || ''));
+}
+
+function questItems() {
+  return (S.settings && S.settings.questItems) || {};
+}
+
+function questItemChecked(key, index) {
+  const rec = questItems()[key];
+  return !!(rec && rec[index]);
+}
+
+function setQuestItem(key, index, value) {
+  const all = Object.assign({}, questItems());
+  const rec = Object.assign({}, all[key] || {});
+  if (value) rec[index] = true; else delete rec[index];
+  all[key] = rec;
+  S.settings.questItems = all;
+  window.api.settingsSet({ questItems: all });
+}
+
+function openTaskDetails(t) {
+  const modal = el('taskDetailsModal');
+  if (!modal) return;
+  el('tdName').textContent = taskTitle(t);
+  const parts = [];
+  if (t.trader) parts.push(t.trader);
+  if (t.level != null) parts.push('LL' + Math.min(4, Math.max(1, Math.floor((t.level || 0) / 5) + 1)));
+  if (t.code) parts.push(t.code);
+  el('tdMeta').textContent = parts.join(' · ');
+
+  el('tdDesc').textContent = t.description
+    || 'Описание не найдено. Откройте вики по кнопке ниже.';
+
+  const obj = el('tdObjectives');
+  obj.innerHTML = '';
+  const key = questKey(t);
+  const goals = (t.objectives || []).filter(x => x && !/Показать еще|Свернуть/i.test(x));
+  if (!goals.length) {
+    const li = document.createElement('li');
+    li.className = 'td-empty';
+    li.textContent = 'Цели не найдены — смотрите вики.';
+    obj.appendChild(li);
+  } else {
+    goals.forEach((g, idx) => {
+      const li = document.createElement('li');
+      // предметные цели можно отмечать галочкой «есть»
+      const isItem = /Найти в рейде предмет|Передать предмет|Найти предмет|Найти в рейде:|Спрятать предмет/i.test(g);
+      if (isItem) {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'td-item-cb';
+        cb.checked = questItemChecked(key, idx);
+        cb.onchange = () => setQuestItem(key, idx, cb.checked);
+        li.appendChild(cb);
+      }
+      li.appendChild(document.createTextNode(g));
+      obj.appendChild(li);
+    });
+  }
+
+  const rw = el('tdRewards');
+  rw.innerHTML = '';
+  if (!(t.rewards || []).length) {
+    const li = document.createElement('li');
+    li.className = 'td-empty';
+    li.textContent = 'Награда не найдена.';
+    rw.appendChild(li);
+  } else {
+    for (const r of t.rewards) {
+      const li = document.createElement('li');
+      li.textContent = r;
+      rw.appendChild(li);
+    }
+  }
+
+  // прохождение с источника
+  const guideBlock = el('tdGuideBlock');
+  const guideBox = el('tdGuide');
+  if (guideBox) guideBox.innerHTML = '';
+  const guide = (t.guide || []).filter(Boolean);
+  if (guideBlock) guideBlock.hidden = !guide.length;
+  if (guideBox) {
+    for (const text of guide) {
+      const p = document.createElement('p');
+      p.textContent = text;
+      guideBox.appendChild(p);
+    }
+  }
+
+  // скриншоты мест
+  const shotsBlock = el('tdShotsBlock');
+  const shots = el('tdShots');
+  if (shots) shots.innerHTML = '';
+  const images = (t.images || []).slice(0, 6);
+  if (shotsBlock) shotsBlock.hidden = !images.length;
+  if (shots) {
+    for (const url of images) {
+      const img = document.createElement('img');
+      img.className = 'td-shot';
+      img.alt = '';
+      img.loading = 'lazy';
+      img.onclick = () => {
+        const viewer = el('shotViewer');
+        const vimg = el('shotViewerImg');
+        if (!viewer || !vimg || !img.src) return;
+        vimg.src = img.src;
+        viewer.hidden = false;
+      };
+      shots.appendChild(img);
+      window.api.questImage(url).then(data => {
+        if (data) img.src = data;
+        else img.remove();
+      }).catch(() => img.remove());
+    }
+  }
+
+  const done = el('tdDone');
+  done.checked = !!completedTasks()[questKey(t)];
+  done.onchange = () => {
+    saveCompleted({ [questKey(t)]: done.checked });
+    renderTasksList();
+    renderCanvas();
+  };
+
+  const wiki = el('tdWiki');
+  wiki.hidden = !t.wiki;
+  wiki.onclick = () => { if (t.wiki) window.api.openExternal(t.wiki); };
+
+  modal.hidden = false;
+}
+
 function renderTasksList() {
   const box = el('tasksList');
   const sum = el('tasksSummary');
@@ -1569,18 +1711,32 @@ function renderTasksList() {
   const q = (el('taskSearch').value || '').trim().toLowerCase();
   const trader = el('taskTrader').value;
   const lvl = el('taskLevel').value;
+  const sortBy = el('taskSort') ? el('taskSort').value : 'trader';
   const hideDone = el('taskHideDone').checked;
   const done = completedTasks();
 
   const lvlBand = (ll) => Math.min(4, Math.max(1, Math.floor((ll || 0) / 5) + 1));
 
   let list = (S.tasks || []).slice();
-  if (q) list = list.filter(t => (t.name || '').toLowerCase().includes(q) || (t.code || '').includes(q));
+  if (q) list = list.filter(t =>
+    (taskTitle(t) || '').toLowerCase().includes(q)
+    || (t.name || '').toLowerCase().includes(q)
+    || (t.code || '').toLowerCase().includes(q));
   if (trader) list = list.filter(t => t.trader === trader);
   if (lvl) list = list.filter(t => lvlBand(t.level) === Number(lvl));
   if (hideDone) list = list.filter(t => !done[t.id]);
 
-  list.sort((a, b) => (a.level - b.level) || a.trader.localeCompare(b.trader, 'ru') || a.name.localeCompare(b.name, 'ru'));
+  if (sortBy === 'level') {
+    list.sort((a, b) => (a.level - b.level) || taskTitle(a).localeCompare(taskTitle(b), 'ru'));
+  } else if (sortBy === 'name') {
+    list.sort((a, b) => taskTitle(a).localeCompare(taskTitle(b), 'ru'));
+  } else if (sortBy === 'status') {
+    list.sort((a, b) => (done[a.id] ? 1 : 0) - (done[b.id] ? 1 : 0)
+      || (a.level - b.level) || taskTitle(a).localeCompare(taskTitle(b), 'ru'));
+  } else {
+    list.sort((a, b) => (a.trader || '').localeCompare(b.trader || '', 'ru')
+      || (a.level - b.level) || taskTitle(a).localeCompare(taskTitle(b), 'ru'));
+  }
 
   const total = (S.tasks || []).length;
   const finished = Object.keys(done).filter(k => done[k]).length;
@@ -1591,10 +1747,12 @@ function renderTasksList() {
   for (const t of list) {
     const row = document.createElement('div');
     row.className = 'task-row' + (done[t.id] ? ' done' : '');
+    row.onclick = (e) => { if (e.target !== cb) openTaskDetails(t); };
 
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = !!done[t.id];
+    cb.onclick = e => e.stopPropagation();
     cb.onchange = () => {
       saveCompleted({ [t.id]: cb.checked });
       row.classList.toggle('done', cb.checked);
@@ -1606,15 +1764,17 @@ function renderTasksList() {
 
     const nm = document.createElement('span');
     nm.className = 'task-name';
-    nm.textContent = t.name;
+    nm.textContent = taskTitle(t);
+    nm.title = t.name || '';
+    if (!t.nameRu) nm.classList.add('no-ru');
 
     const code = document.createElement('span');
     code.className = 'task-code';
-    code.textContent = t.code;
+    code.textContent = t.code || '';
 
     const meta = document.createElement('span');
     meta.className = 'task-meta';
-    meta.textContent = t.trader + ' · LL' + lvlBand(t.level);
+    meta.textContent = (t.trader || '—') + ' · LL' + lvlBand(t.level);
 
     row.appendChild(cb);
     row.appendChild(nm);
@@ -1625,23 +1785,312 @@ function renderTasksList() {
   box.appendChild(frag);
 }
 
+function fillTaskTraders() {
+  const sel = el('taskTrader');
+  if (!sel) return;
+  if (!(S.tasks || []).length) return;
+  if (sel.dataset.filled === '1') return;
+  const set = new Set((S.tasks || []).map(t => t.trader).filter(Boolean));
+  const sorted = [...set].sort((a, b) => a.localeCompare(b, 'ru'));
+  for (const name of sorted) {
+    const o = document.createElement('option');
+    o.value = name;
+    o.textContent = name;
+    sel.appendChild(o);
+  }
+  sel.dataset.filled = '1';
+}
+
+// ---------- древо заданий ----------
+function traderNameBySlug(slug) {
+  const list = (S.questTree && S.questTree.traders) || [];
+  const t = list.find(x => x.slug === slug);
+  return t ? t.name : (slug || '—');
+}
+
+function renderTreeNode(slug, depth, seen, query, hideDone) {
+  const wrap = document.createElement('div');
+  const node = S.questTree && S.questTree.nodes ? S.questTree.nodes[slug] : null;
+  if (!node || seen.has(slug) || depth > 25) return wrap;
+  seen.add(slug);
+
+  const done = !!completedTasks()[questKey(node)];
+  if (!hideDone || !done) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'tree-node'
+      + (done ? ' done' : '')
+      + (query && !(node.name || '').toLowerCase().includes(query) ? ' dim' : '');
+    item.style.marginLeft = Math.min(depth, 10) * 14 + 'px';
+    item.onclick = () => openTaskDetails(Object.assign({}, node, { trader: traderNameBySlug(node.trader) }));
+
+    const mark = document.createElement('span');
+    mark.className = 'tree-mark';
+    mark.textContent = done ? '✓' : '•';
+
+    const name = document.createElement('span');
+    name.className = 'tree-name';
+    name.textContent = node.name || node.slug;
+
+    item.append(mark, name);
+    if (node.goals) {
+      const g = document.createElement('span');
+      g.className = 'tree-goals';
+      g.textContent = node.goals;
+      item.appendChild(g);
+    }
+    wrap.appendChild(item);
+  }
+
+  for (const child of (node.children || [])) {
+    wrap.appendChild(renderTreeNode(child, depth + 1, seen, query, hideDone));
+  }
+  return wrap;
+}
+
+function renderQuestTree() {
+  const box = el('treeBody');
+  if (!box) return;
+  if (!S.questTree || !S.questTree.traders) {
+    box.innerHTML = '<div class="td-empty">Древо не загружено</div>';
+    return;
+  }
+  const query = (el('treeSearch').value || '').trim().toLowerCase();
+  const hideDone = el('treeHideDone').checked;
+  box.innerHTML = '';
+
+  for (const tr of S.questTree.traders) {
+    const col = document.createElement('div');
+    col.className = 'tree-trader';
+
+    const head = document.createElement('div');
+    head.className = 'tree-trader-head';
+    head.textContent = tr.name;
+    const cnt = document.createElement('span');
+    cnt.className = 'tree-trader-count';
+    cnt.textContent = tr.count;
+    head.appendChild(cnt);
+    col.appendChild(head);
+
+    const seen = new Set();
+    for (const root of tr.roots) col.appendChild(renderTreeNode(root, 0, seen, query, hideDone));
+    box.appendChild(col);
+  }
+}
+
+function setupTree() {
+  const btn = el('btnTree');
+  const modal = el('treeModal');
+  if (!btn || !modal) return;
+  btn.onclick = () => { modal.hidden = false; renderQuestTree2(); };
+  const close = el('btnCloseTree');
+  if (close) close.onclick = () => { modal.hidden = true; };
+  if (el('treeSearch')) el('treeSearch').oninput = renderQuestTree2;
+  if (el('treeHideDone')) el('treeHideDone').onchange = renderQuestTree2;
+  if (el('treeZoomIn')) el('treeZoomIn').onclick = () => setTreeZoom(1.2);
+  if (el('treeZoomOut')) el('treeZoomOut').onclick = () => setTreeZoom(1 / 1.2);
+  if (el('treeFit')) el('treeFit').onclick = () => fitTree();
+
+  // колесо мыши приближает граф, сохраняя точку под курсором
+  const body = el('treeBody');
+  if (body) {
+    body.addEventListener('wheel', e => {
+      const canvas = el('treeCanvas');
+      if (!canvas) return;
+      e.preventDefault();
+      const old = parseFloat(canvas.dataset.scale || '1');
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const next = Math.max(0.35, Math.min(2, old * factor));
+      if (Math.abs(next - old) < 0.001) return;
+      const rect = body.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      canvas.dataset.scale = String(next);
+      canvas.style.zoom = next;
+      body.scrollLeft = (body.scrollLeft + mx) * (next / old) - mx;
+      body.scrollTop = (body.scrollTop + my) * (next / old) - my;
+    }, { passive: false });
+  }
+
+  window.addEventListener('resize', () => {
+    if (!modal.hidden) fitTree();
+  });
+}
+
+// ---------- древо заданий (граф) ----------
+const TREE = { col: 246, row: 48, nodeW: 216, nodeH: 34 };
+const TREE_COLORS = {
+  prapor: '#c8a75a', therapist: '#6fb0c9', skier: '#8fbf7a', peacemaker: '#c98f6f',
+  mechanic: '#9a8fd0', ragman: '#c97fa8', jaeger: '#8fb59a', lightkeeper: '#d0b28f',
+  ref: '#b8b8b8', fence: '#a0a0a0', btr_driver: '#7fa0b5', storyteller: '#b58f6f'
+};
+
+function treeColor(slug) { return TREE_COLORS[slug] || '#8a8a8a'; }
+
+function buildTraderGraph(tr, query, hideDone) {
+  const section = document.createElement('div');
+  section.className = 'tree-section';
+
+  const head = document.createElement('div');
+  head.className = 'tree-section-head';
+  head.style.borderColor = treeColor(tr.slug);
+  const sectionName = document.createElement('span');
+  sectionName.className = 'tree-section-name';
+  sectionName.textContent = tr.name;
+  const sectionCount = document.createElement('span');
+  sectionCount.className = 'tree-section-count';
+  sectionCount.textContent = tr.count;
+  head.append(sectionName, sectionCount);
+  section.appendChild(head);
+
+  const graph = document.createElement('div');
+  graph.className = 'tree-graph';
+  section.appendChild(graph);
+
+  const all = (S.questTree && S.questTree.nodes) || {};
+  const members = Object.values(all).filter(n => n.trader === tr.slug);
+  const inSection = new Set(members.map(n => n.slug));
+
+  const kids = new Map();
+  for (const n of members) {
+    const p = n.parent && inSection.has(n.parent) ? n.parent : null;
+    if (!kids.has(p)) kids.set(p, []);
+    kids.get(p).push(n.slug);
+  }
+  const roots = kids.get(null) || [];
+
+  const pos = new Map();
+  let row = 0;
+  const placed = new Set();
+
+  function place(slug, depth) {
+    if (placed.has(slug)) return null;
+    placed.add(slug);
+    const children = (kids.get(slug) || []).filter(c => !placed.has(c));
+    let y;
+    if (!children.length) {
+      y = row++;
+    } else {
+      const ys = children.map(c => place(c, depth + 1)).filter(v => v != null);
+      y = ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : row++;
+    }
+    pos.set(slug, { x: depth, y });
+    return y;
+  }
+  for (const r of roots) place(r, 0);
+
+  const maxDepth = Math.max(0, ...members.map(n => { const p = pos.get(n.slug); return p ? p.x : 0; }));
+  const rows = Math.max(1, row);
+  const width = (maxDepth + 1) * TREE.col + 20;
+  const height = rows * TREE.row + 14;
+  graph.style.width = width + 'px';
+  graph.style.height = height + 'px';
+
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'tree-links');
+  svg.setAttribute('width', width);
+  svg.setAttribute('height', height);
+  graph.appendChild(svg);
+
+  const doneMap = completedTasks();
+
+  for (const n of members) {
+    const p = pos.get(n.slug);
+    if (!p) continue;
+    const done = !!doneMap[questKey(n)];
+    if (hideDone && done) continue;
+
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'tree-card'
+      + (done ? ' done' : '')
+      + (query && !(n.name || '').toLowerCase().includes(query) ? ' dim' : '');
+    card.style.left = (p.x * TREE.col) + 'px';
+    card.style.top = (p.y * TREE.row) + 'px';
+    card.title = n.name || n.slug;
+    card.onclick = () => openTaskDetails(Object.assign({}, n, { trader: tr.name }));
+
+    const dot = document.createElement('span');
+    dot.className = 'tree-card-dot';
+    dot.style.background = treeColor(tr.slug);
+
+    const name = document.createElement('span');
+    name.className = 'tree-card-name';
+    name.textContent = n.name || n.slug;
+
+    card.append(dot, name);
+    graph.appendChild(card);
+  }
+
+  for (const n of members) {
+    if (!n.parent) continue;
+    const p = pos.get(n.slug);
+    const pp = pos.get(n.parent);
+    if (!p || !pp) continue;
+    if (hideDone && doneMap[questKey(n)]) continue;
+
+    const x1 = pp.x * TREE.col + TREE.nodeW;
+    const y1 = pp.y * TREE.row + TREE.nodeH / 2;
+    const x2 = p.x * TREE.col;
+    const y2 = p.y * TREE.row + TREE.nodeH / 2;
+    const mid = (x1 + x2) / 2;
+
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M' + x1 + ',' + y1 + ' H' + mid + ' V' + y2 + ' H' + x2);
+    path.setAttribute('class', 'tree-link');
+    svg.appendChild(path);
+  }
+
+  return section;
+}
+
+function renderQuestTree2() {
+  const box = el('treeBody');
+  if (!box) return;
+  if (!S.questTree || !S.questTree.traders) {
+    box.innerHTML = '<div class="td-empty">Древо не загружено</div>';
+    return;
+  }
+  const query = (el('treeSearch').value || '').trim().toLowerCase();
+  const hideDone = el('treeHideDone').checked;
+  box.innerHTML = '';
+
+  const canvas = document.createElement('div');
+  canvas.className = 'tree-canvas';
+  canvas.id = 'treeCanvas';
+  box.appendChild(canvas);
+
+  for (const tr of S.questTree.traders) canvas.appendChild(buildTraderGraph(tr, query, hideDone));
+  fitTree();
+}
+
+function fitTree() {
+  const box = el('treeBody');
+  const canvas = el('treeCanvas');
+  if (!box || !canvas) return;
+  const width = canvas.scrollWidth || 1;
+  const avail = Math.max(320, box.clientWidth - 24);
+  const scale = Math.max(0.55, Math.min(1, avail / width));
+  canvas.dataset.scale = String(scale);
+  canvas.style.zoom = scale;
+}
+
+function setTreeZoom(factor) {
+  const canvas = el('treeCanvas');
+  if (!canvas) return;
+  const cur = parseFloat(canvas.dataset.scale || '1');
+  const next = Math.max(0.45, Math.min(1.6, cur * factor));
+  canvas.dataset.scale = String(next);
+  canvas.style.zoom = next;
+}
+
 function setupTasksUI() {
   const btn = el('btnTasks');
   const modal = el('tasksModal');
   if (!btn || !modal) return;
 
-  // торговцы в фильтр
-  const sel = el('taskTrader');
-  if (sel && sel.options.length <= 1) {
-    const set = new Set((S.tasks || []).map(t => t.trader).filter(Boolean));
-    const sorted = [...set].sort((a, b) => a.localeCompare(b, 'ru'));
-    for (const name of sorted) {
-      const o = document.createElement('option');
-      o.value = name;
-      o.textContent = name;
-      sel.appendChild(o);
-    }
-  }
+  // торговцы в фильтр (заполняются после загрузки заданий)
+  fillTaskTraders();
 
   btn.onclick = () => {
     modal.hidden = false;
@@ -1653,6 +2102,28 @@ function setupTasksUI() {
   el('taskTrader').onchange = renderTasksList;
   el('taskLevel').onchange = renderTasksList;
   el('taskHideDone').onchange = renderTasksList;
+  if (el('taskSort')) el('taskSort').onchange = renderTasksList;
+  if (el('btnCloseTaskDetails')) {
+    el('btnCloseTaskDetails').onclick = () => { el('taskDetailsModal').hidden = true; };
+  }
+
+  const viewer = el('shotViewer');
+  if (viewer) {
+    viewer.onclick = () => {
+      viewer.hidden = true;
+      const vimg = el('shotViewerImg');
+      if (vimg) vimg.src = '';
+    };
+  }
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const v = el('shotViewer');
+    if (v && !v.hidden) {
+      v.hidden = true;
+      const vimg = el('shotViewerImg');
+      if (vimg) vimg.src = '';
+    }
+  });
 }
 
 function setupCollapse() {
@@ -1867,6 +2338,7 @@ window.addEventListener('DOMContentLoaded', () => {
   bindUI();
   setupCollapse();
   setupTasksUI();
+  setupTree();
   setupAbout();
   boot().catch(e => {
     console.error(e);

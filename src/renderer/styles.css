@@ -507,4 +507,93 @@ select:focus { border-color: var(--accent); }
 .task-row input[type=checkbox] { accent-color: var(--accent); }
 .task-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-code { font-size: 10.5px; color: var(--txt-dim); font-family: ui-monospace, monospace; }
+.task-row { cursor: pointer; }
+.task-name.no-ru { opacity: .78; }
 .task-meta { font-size: 10.5px; color: var(--txt-dim); white-space: nowrap; }
+
+/* ---------- окно задания ---------- */
+.task-details { gap: 12px; }
+.td-meta { font-size: 11.5px; color: var(--txt-dim); }
+.td-desc {
+  font-size: 12.5px; line-height: 1.6; color: var(--txt);
+  background: var(--bg); border: 1px solid var(--line-soft);
+  border-radius: 8px; padding: 10px 12px;
+}
+.td-block h4 { font-size: 12px; margin: 0 0 6px; color: var(--txt); }
+.td-objectives, .td-rewards {
+  margin: 0; padding-left: 18px; max-height: 210px; overflow-y: auto;
+  font-size: 12px; line-height: 1.65; color: var(--txt-dim);
+}
+.td-empty { color: var(--txt-mute); font-style: italic; }
+.td-actions { display: flex; align-items: center; gap: 14px; margin-top: 4px; }
+
+
+/* ---------- древо заданий (граф) ---------- */
+.tree-modal-card { width: min(1560px, 96vw); height: min(900px, 90vh); max-height: 90vh; }
+.tree-body { overflow: auto; min-height: 0; padding: 0; }
+.tree-canvas { display: flex; flex-direction: column; gap: 20px; padding: 10px 14px 28px; }
+
+.tree-section { position: relative; }
+.tree-section-head {
+  position: sticky; left: 0; z-index: 3;
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12.5px; font-weight: 600; color: var(--txt);
+  padding: 5px 10px; margin-bottom: 8px;
+  background: rgba(20, 24, 28, .94);
+  border-left: 3px solid var(--accent); border-radius: 4px;
+}
+.tree-section-count { font-size: 11px; font-weight: 400; color: var(--txt-dim); }
+
+.tree-graph { position: relative; margin-top: 6px; }
+.tree-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.tree-link { fill: none; stroke: rgba(205, 195, 165, .48); stroke-width: 1.4; }
+
+.tree-card {
+  position: absolute; width: 216px; height: 34px;
+  display: flex; align-items: center; gap: 7px; padding: 0 9px;
+  background: #14181c; border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 6px; color: var(--txt); font: inherit; font-size: 11px;
+  text-align: left; cursor: pointer; overflow: hidden;
+  transition: border-color .15s ease, background .15s ease, transform .15s ease;
+}
+.tree-card:hover { border-color: var(--accent); background: #1b2127; z-index: 2; transform: translateY(-1px); }
+.tree-card.done { border-color: #4f8a55; background: rgba(79, 138, 85, .14); }
+.tree-card.done .tree-card-name { text-decoration: line-through; opacity: .6; }
+.tree-card.dim { opacity: .3; }
+.tree-card-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.tree-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tree-zoom { display: flex; gap: 4px; }
+.tree-hide, .tree-search { font-size: 11.5px; color: var(--txt-dim); display: flex; align-items: center; gap: 6px; }
+.tree-search input {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; color: var(--txt); font: inherit; font-size: 11.5px; outline: none; width: 170px;
+}
+.td-item-cb { margin-right: 7px; accent-color: var(--accent); vertical-align: middle; }
+
+/* ---------- галерея и просмотр скриншотов ---------- */
+.td-guide { font-size: 12.5px; line-height: 1.65; color: var(--txt-dim); max-height: 240px; overflow-y: auto; }
+.td-guide p { margin: 0 0 8px; }
+.td-guide p:last-child { margin-bottom: 0; }
+.td-shots {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px; max-height: 340px; overflow-y: auto;
+}
+.td-shot {
+  width: 100%; height: auto; max-height: 220px; object-fit: contain;
+  background: #0b0d10; border: 1px solid var(--line-soft);
+  border-radius: 8px; cursor: zoom-in;
+}
+.td-shot:hover { border-color: var(--accent); }
+.td-item-cb { margin-right: 7px; accent-color: var(--accent); vertical-align: middle; }
+
+.shot-viewer {
+  position: fixed; inset: 0; z-index: 400;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .93); cursor: zoom-out;
+}
+.shot-viewer[hidden] { display: none; }
+.shot-viewer img {
+  max-width: 94vw; max-height: 92vh; object-fit: contain;
+  border-radius: 8px; box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
+}
