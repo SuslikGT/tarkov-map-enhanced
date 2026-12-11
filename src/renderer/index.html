@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self'">
+<title>Tarkov Map Enhanced</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div class="brand-text">
+        <b>Tarkov Map Enhanced</b>
+        <span>by SuslikGT · <i id="appVersion">v1.0.0</i></span>
+      </div>
+    </div>
+
+    <div class="map-picker">
+      <label for="mapSelect">Карта</label>
+      <select id="mapSelect"></select>
+    </div>
+
+    <div class="floor-picker" id="floorWrap" hidden>
+      <label>Этаж</label>
+      <div class="floor-list" id="floorList"></div>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="status" id="statusPill" title="Состояние слежения">
+      <span class="dot"></span><span id="statusText">Слежение выключено</span>
+    </div>
+
+    <button class="btn ghost" id="btnTasks" title="Задания">Задания</button>
+    <button class="btn ghost" id="btnSettings" title="Настройки">Настройки</button>
+  </header>
+
+  <div class="body">
+
+    <aside class="panel left">
+      <div class="panel-section">
+        <div class="section-title collapsible" id="folderHead" role="button" tabindex="0" aria-expanded="true">
+          <span class="caret">▾</span>Папка скриншотов
+        </div>
+        <div class="folder" id="folderPath">не выбрана</div>
+        <div class="row">
+          <button class="btn primary" id="btnPick">Выбрать папку</button>
+          <button class="btn" id="btnToggleWatch">Старт</button>
+        </div>
+        <button class="btn ghost small" id="btnOpenFolder">Открыть в проводнике</button>
+      </div>
+
+      <div class="panel-section grow">
+        <div class="section-title collapsible" id="filtersHead" role="button" tabindex="0" aria-expanded="true">
+          <span class="caret">▾</span>
+          Точки на карте
+          <span class="toggles-mini">
+            <button class="mini" data-bulk="all">все</button>
+            <button class="mini" data-bulk="none">нет</button>
+          </span>
+        </div>
+        <div class="filters" id="filters"></div>
+      </div>
+    </aside>
+
+    <main class="stage">
+      <div class="viewport" id="viewport">
+        <div class="world" id="world">
+          <div class="maplayer" id="mapLayer"></div>
+        </div>
+        <canvas class="overlay" id="overlay"></canvas>
+        <div class="map-tip" id="mapTip" hidden></div>
+
+        <div class="legend" id="legend" hidden></div>
+
+        <div class="hud tl">
+          <div class="coord-line"><span>X</span><b id="hudX">—</b></div>
+          <div class="coord-line"><span>Z</span><b id="hudZ">—</b></div>
+          <div class="coord-line"><span>высота</span><b id="hudY">—</b></div>
+        </div>
+
+        <div class="hud tr">
+          <div class="coord-line"><span>скриншотов</span><b id="hudCount">0</b></div>
+          <div class="coord-line"><span>последний</span><b id="hudTime">—</b></div>
+        </div>
+
+        <div class="zoom-controls">
+          <button class="zbtn" id="zIn" title="Приблизить">+</button>
+          <button class="zbtn" id="zOut" title="Отдалить">−</button>
+          <button class="zbtn" id="zFit" title="Вся карта">⛶</button>
+          <button class="zbtn" id="zFollow" title="Центрировать на метке" aria-pressed="true">◎</button>
+        </div>
+
+        <div class="empty" id="empty">
+          <div class="empty-card">
+            <h2>Выберите папку со скриншотами</h2>
+            <p>Tarkov записывает координаты в имя каждого скриншота. Укажите папку
+            <code>Documents\Escape from Tarkov\Screenshots</code> — и точка на карте будет
+            обновляться автоматически.</p>
+            <button class="btn primary" id="btnPick2">Выбрать папку</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <aside class="panel right">
+      <div class="panel-section">
+        <div class="section-title">Маршрут</div>
+        <div class="trail-info">
+          <div><span>точек</span><b id="trailCount">0</b></div>
+          <div><span>пройдено</span><b id="trailDist">0 м</b></div>
+        </div>
+        <button class="btn ghost small" id="btnClearTrail">Очистить тропу</button>
+        <button class="btn danger small" id="btnDeleteAll">Удалить все скриншоты</button>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-title">Последние скриншоты</div>
+        <div class="history" id="history"></div>
+      </div>
+    </aside>
+
+  </div>
+</div>
+
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>Настройки</h3>
+      <button class="btn ghost small" id="btnCloseSettings">Закрыть</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span>Цвет метки и тропы</span>
+        <input type="color" id="setColor" value="#ff2b2b">
+      </label>
+      <label class="field">
+        <span>Следить за папкой при запуске</span>
+        <input type="checkbox" id="setWatchOnStart">
+      </label>
+      <label class="field">
+        <span>Максимум точек тропы</span>
+        <input type="number" id="setTrailMax" min="5" max="500" step="5">
+      </label>
+      <label class="field">
+        <span>Показывать свободный лут (много точек)</span>
+        <input type="checkbox" id="setLooseAll">
+      </label>
+      <div class="field-note">
+        Позиция берётся из имени файла скриншота. Приложение не читает память игры и не
+        обращается к её процессу — только к вашим файлам скриншотов.
+      </div>
+
+      <div class="about">
+        <div class="about-row"><span>Программа</span><b>Tarkov Map Enhanced</b></div>
+        <div class="about-row"><span>Автор</span><b>SuslikGT</b></div>
+        <div class="about-row"><span>Версия</span><b id="aboutVersion">1.0.0</b></div>
+        <div class="about-row"><span>Лицензия</span><b>MIT</b></div>
+        <div class="about-actions">
+          <button class="btn small" id="btnCheckUpdate">Проверить обновления</button>
+          <span class="update-state" id="updateState"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="containers.js"></script>
+<div class="modal" id="tasksModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>Задания</h3>
+      <div class="tasks-tools">
+        <input type="search" id="taskSearch" placeholder="Поиск по названию или коду">
+        <select id="taskTrader"><option value="">Все торговцы</option></select>
+        <select id="taskLevel">
+          <option value="">Любой уровень</option>
+          <option value="1">LL1</option>
+          <option value="2">LL2</option>
+          <option value="3">LL3</option>
+          <option value="4">LL4</option>
+        </select>
+        <label class="tasks-hide"><input type="checkbox" id="taskHideDone" checked> скрыть выполненные</label>
+      </div>
+      <button class="btn ghost small" id="btnCloseTasks">Закрыть</button>
+    </div>
+    <div class="modal-body tasks-body">
+      <div class="tasks-summary" id="tasksSummary"></div>
+      <div class="tasks-list" id="tasksList"></div>
+    </div>
+  </div>
+</div>
+
+<script src="labels-ru.js"></script>
+<script src="exits-ru.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

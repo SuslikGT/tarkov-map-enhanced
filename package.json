@@ -1,0 +1,87 @@
+{
+  "name": "tarkov-map-enhanced",
+  "productName": "Tarkov Map Enhanced",
+  "version": "1.0.3",
+  "description": "Tarkov Map Enhanced by SuslikGT — живая карта Escape from Tarkov",
+  "main": "src/main.js",
+  "author": {
+    "name": "SuslikGT",
+    "email": "suslikgt@users.noreply.github.com",
+    "url": "https://github.com/SuslikGT"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SuslikGT/tarkov-map-enhanced.git"
+  },
+  "homepage": "https://github.com/SuslikGT/tarkov-map-enhanced",
+  "scripts": {
+    "start": "electron .",
+    "fetch:data": "node scripts/build-maps-full.js",
+    "fetch:tasks": "node scripts/build-tasks.js",
+    "fetch:bosses": "node scripts/build-bosses.js",
+    "version:bump": "node scripts/bump-version.js",
+    "dist": "electron-builder --win --x64",
+    "release": "electron-builder --win --x64 --publish always"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.suslikgt.tarkovmapenhanced",
+    "productName": "Tarkov Map Enhanced",
+    "copyright": "© 2026 SuslikGT",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "data/game-data.json",
+      "data/maps-full.json",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "legalTrademarks": "SuslikGT"
+    },
+    "nsis": {
+      "artifactName": "TarkovMapEnhanced-${version}-${arch}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Tarkov Map Enhanced",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "TarkovMapEnhanced-${version}-portable.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "SuslikGT",
+        "repo": "tarkov-map-enhanced",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

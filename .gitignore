@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+out/
+*.bak
+*.log
+.DS_Store
+Thumbs.db
+data/.cache/
+assets/tiles/
+.env
+.env.local
+npm-debug.log*
+tools/
+mapcheck/

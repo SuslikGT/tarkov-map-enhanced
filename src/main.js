@@ -1,0 +1,301 @@
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const https = require('https');
+
+// Имя приложения задаёт каталог настроек. Без него Electron кладёт данные
+// в общий профиль "Electron" и настройки не находятся при повторном запуске.
+app.setName('tarkov-map-enhanced');
+
+const settings = require('./settings');
+const watcher = require('./screenshot-watcher');
+
+let win = null;
+
+// Ищем папку со скриншотами Tarkov. Сохранённый путь мог испортиться
+// (перекодировка кириллицы, переезд OneDrive), поэтому проверяем кандидатов.
+function findScreenshotsDir() {
+  const cands = [];
+  const saved = settings.get('screenshotsDir');
+  if (saved) cands.push(saved);
+
+  const docs = app.getPath('documents');
+  cands.push(path.join(docs, 'Escape from Tarkov', 'Screenshots'));
+
+  // Documents может лежать внутри OneDrive
+  const home = app.getPath('home');
+  cands.push(path.join(home, 'OneDrive', 'Документы', 'Escape from Tarkov', 'Screenshots'));
+  cands.push(path.join(home, 'OneDrive', 'Documents', 'Escape from Tarkov', 'Screenshots'));
+  cands.push(path.join(home, 'Documents', 'Escape from Tarkov', 'Screenshots'));
+
+  for (const dir of cands) {
+    try {
+      if (!dir || !fs.existsSync(dir)) continue;
+      const has = fs.readdirSync(dir).some(f => /\.(png|jpe?g)$/i.test(f));
+      if (has) return dir;
+    } catch { continue; }
+  }
+  return saved || '';
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1480,
+    height: 940,
+    minWidth: 1024,
+    minHeight: 680,
+    backgroundColor: '#0d0f12',
+    title: 'Tarkov Map Enhanced',
+    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+
+  const logFile = path.join(app.getPath('userData'), 'app.log');
+  const logLine = (tag, msg) => {
+    try { fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${tag}: ${msg}\n`); } catch {}
+  };
+
+  win.webContents.on('console-message', (_e, level, message, line, source) => {
+    logLine('console', `${message} (${source}:${line})`);
+  });
+  win.webContents.on('render-process-gone', (_e, details) => {
+    logLine('gone', JSON.stringify(details));
+  });
+  win.webContents.on('did-fail-load', (_e, code, desc) => {
+    logLine('fail-load', `${code} ${desc}`);
+  });
+
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  watcher.init(settings);
+  watcher.onUpdate(payload => {
+    if (win && !win.isDestroyed()) win.webContents.send('screenshots:update', payload);
+  });
+  if (settings.get('watchOnStart')) {
+    const dir = findScreenshotsDir();
+    if (dir) {
+      if (dir !== settings.get('screenshotsDir')) settings.setMany({ screenshotsDir: dir });
+      logLine('screenshots', 'watch ' + dir);
+      watcher.start(dir);
+    } else {
+      logLine('screenshots', 'folder not found');
+    }
+  }
+
+  win.webContents.on('did-finish-load', () => {
+    win.webContents.send('screenshots:update', watcher.snapshot());
+  });
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  watcher.stop();
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => watcher.stop());
+
+ipcMain.handle('data:mapsFull', () => {
+  const p = path.join(__dirname, '..', 'data', 'maps-full.json');
+  return JSON.parse(fs.readFileSync(p, 'utf8'));
+});
+
+ipcMain.handle('assets:marker', (_e, file) => {
+  const safe = path.basename(String(file || ''));
+  const p = path.join(__dirname, '..', 'assets', 'markers', safe);
+  if (!fs.existsSync(p)) return null;
+  return 'data:image/png;base64,' + fs.readFileSync(p).toString('base64');
+});
+
+ipcMain.handle('data:game', () => {
+  const p = path.join(__dirname, '..', 'data', 'game-data.json');
+  return JSON.parse(fs.readFileSync(p, 'utf8'));
+});
+
+ipcMain.handle('settings:get', (_e, key) => settings.get(key));
+ipcMain.handle('settings:all', () => settings.all());
+ipcMain.handle('settings:set', (_e, patch) => settings.setMany(patch));
+
+ipcMain.handle('dialog:pickFolder', async () => {
+  const res = await dialog.showOpenDialog(win, {
+    title: 'Папка со скриншотами Tarkov',
+    properties: ['openDirectory']
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('screenshots:start', (_e, dir) => {
+  watcher.start(dir);
+  return watcher.snapshot();
+});
+ipcMain.handle('screenshots:stop', () => { watcher.stop(); return watcher.snapshot(); });
+ipcMain.handle('screenshots:rescan', (_e, dir) => {
+  watcher.rescan(dir);
+  return watcher.snapshot();
+});
+
+ipcMain.handle('screenshots:deleteAll', async (_e, dir) => {
+  const target = dir || settings.get('screenshotsDir');
+  if (!target || !fs.existsSync(target)) return { ok: false, error: 'Папка не найдена' };
+  const res = await dialog.showMessageBox(win, {
+    type: 'warning',
+    buttons: ['Отмена', 'Удалить все'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Удаление скриншотов',
+    message: 'Удалить все скриншоты из папки?',
+    detail: target + '\n\nФайлы будут удалены с диска без возможности восстановления.'
+  });
+  if (res.response !== 1) return { ok: false, canceled: true };
+  let removed = 0;
+  try {
+    for (const name of fs.readdirSync(target)) {
+      if (!/\.(png|jpe?g)$/i.test(name)) continue;
+      try { fs.unlinkSync(path.join(target, name)); removed++; } catch {}
+    }
+  } catch (e) {
+    return { ok: false, error: e.message, removed };
+  }
+  watcher.rescan(target);
+  logLine('screenshots', 'deleted ' + removed);
+  return { ok: true, removed };
+});
+
+const APP_INFO = require(path.join(__dirname, '..', 'package.json'));
+
+ipcMain.handle('app:version', () => ({
+  version: APP_INFO.version || '1.0.0',
+  name: APP_INFO.productName || 'Tarkov Map Enhanced',
+  author: (APP_INFO.author && APP_INFO.author.name) || 'SuslikGT',
+  license: APP_INFO.license || 'MIT'
+}));
+
+ipcMain.handle('app:checkUpdate', async () => {
+  const OWNER = 'SuslikGT';
+  const REPO = 'tarkov-map-enhanced';
+  const current = (require(path.join(__dirname, '..', 'package.json')).version) || '1.0.0';
+  try {
+    const data = await new Promise((resolve, reject) => {
+      const req = https.get({
+        hostname: 'api.github.com',
+        path: `/repos/${OWNER}/${REPO}/releases/latest`,
+        headers: { 'User-Agent': 'TarkovMapEnhanced', Accept: 'application/vnd.github+json' }
+      }, r => {
+        const bufs = [];
+        r.on('data', c => bufs.push(c));
+        r.on('end', () => {
+          if (r.statusCode !== 200) return reject(new Error('GitHub вернул ' + r.statusCode));
+          try { resolve(JSON.parse(Buffer.concat(bufs).toString())); }
+          catch (e) { reject(new Error('Некорректный ответ GitHub')); }
+        });
+      });
+      req.on('error', reject);
+      req.setTimeout(12000, () => { req.destroy(new Error('Таймаут')); });
+    });
+
+    const latest = String(data.tag_name || '').replace(/^v/, '');
+    const newer = compareVersions(latest, current) > 0;
+    const asset = (data.assets || []).find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
+      || (data.assets || []).find(a => /\.exe$/i.test(a.name));
+
+    return {
+      ok: true,
+      current,
+      latest,
+      newer,
+      url: asset ? asset.browser_download_url : data.html_url,
+      page: data.html_url,
+      notes: data.body || '',
+      size: asset ? asset.size : 0
+    };
+  } catch (e) {
+    return { ok: false, current, error: e.message };
+  }
+});
+
+ipcMain.handle('app:downloadUpdate', async (_e, url) => {
+  try {
+    if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//.test(String(url || ''))) {
+      return { ok: false, error: 'Недопустимый адрес обновления' };
+    }
+    const dir = path.join(app.getPath('downloads'), 'TarkovMapEnhanced');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'TarkovMapEnhanced-' + Date.now() + '.exe');
+
+    const total = await new Promise((resolve, reject) => {
+      const follow = (u, depth = 0) => {
+        const req = https.get(u, {
+          headers: { 'User-Agent': 'TarkovMapEnhanced', Accept: '*/*' }
+        }, r => {
+          if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && depth < 5) {
+            r.resume();
+            return follow(new URL(r.headers.location, u).href, depth + 1);
+          }
+          if (r.statusCode !== 200) return reject(new Error('Скачивание: ' + r.statusCode));
+          const len = Number(r.headers['content-length'] || 0);
+          const ws = fs.createWriteStream(file);
+          let got = 0;
+          r.on('data', c => {
+            got += c.length;
+            if (win && !win.isDestroyed() && len) {
+              win.webContents.send('update:progress', { got, total: len, percent: Math.round(got / len * 100) });
+            }
+          });
+          r.pipe(ws);
+          ws.on('finish', () => resolve(len || got));
+          ws.on('error', reject);
+        });
+        req.on('error', reject);
+      };
+      follow(url);
+    });
+
+    return { ok: true, file, total };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('app:installUpdate', async (_e, file) => {
+  if (!file || !fs.existsSync(file)) return { ok: false, error: 'Файл не найден' };
+  try {
+    await shell.openPath(file);
+    setTimeout(() => { app.quit(); }, 1200);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+function compareVersions(a, b) {
+  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
+ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));
+
+ipcMain.handle('map:readSvg', (_e, file) => {
+  const safe = path.basename(file);
+  const p = path.join(__dirname, '..', 'assets', 'maps', safe);
+  if (!fs.existsSync(p)) return null;
+  return fs.readFileSync(p, 'utf8');
+});

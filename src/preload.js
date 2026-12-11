@@ -1,0 +1,35 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  loadGameData: () => ipcRenderer.invoke('data:game'),
+  readSvg: (file) => ipcRenderer.invoke('map:readSvg', file),
+  loadMapsFull: () => ipcRenderer.invoke('data:mapsFull'),
+  markerUrl: (file) => ipcRenderer.invoke('assets:marker', file),
+
+  settingsAll: () => ipcRenderer.invoke('settings:all'),
+  settingsSet: (patch) => ipcRenderer.invoke('settings:set', patch),
+
+  pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  startWatch: (dir) => ipcRenderer.invoke('screenshots:start', dir),
+  stopWatch: () => ipcRenderer.invoke('screenshots:stop'),
+  rescan: (dir) => ipcRenderer.invoke('screenshots:rescan', dir),
+  deleteAll: (dir) => ipcRenderer.invoke('screenshots:deleteAll', dir),
+
+  onScreenshots: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('screenshots:update', handler);
+    return () => ipcRenderer.removeListener('screenshots:update', handler);
+  },
+
+  openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
+
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  downloadUpdate: (url) => ipcRenderer.invoke('app:downloadUpdate', url),
+  installUpdate: (file) => ipcRenderer.invoke('app:installUpdate', file),
+  onUpdateProgress: (cb) => {
+    const h = (_e, p) => cb(p);
+    ipcRenderer.on('update:progress', h);
+    return () => ipcRenderer.removeListener('update:progress', h);
+  }
+});

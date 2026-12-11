@@ -1,0 +1,296 @@
+[
+  {
+    "id": "customs",
+    "name": "Таможня",
+    "layers": [
+      {
+        "name": "Наземный уровень",
+        "file": "customs-0.svg",
+        "w": 1062,
+        "h": 535
+      },
+      {
+        "name": "Подземный уровень",
+        "file": "customs-1.svg",
+        "w": 1062,
+        "h": 535
+      },
+      {
+        "name": "1 этаж",
+        "file": "customs-2.svg",
+        "w": 1062,
+        "h": 535
+      },
+      {
+        "name": "2 этаж",
+        "file": "customs-3.svg",
+        "w": 1062,
+        "h": 535
+      },
+      {
+        "name": "3 этаж",
+        "file": "customs-4.svg",
+        "w": 1062,
+        "h": 535
+      }
+    ]
+  },
+  {
+    "id": "factory",
+    "name": "Завод",
+    "layers": [
+      {
+        "name": "Подвал",
+        "file": "factory-0.svg",
+        "w": 131,
+        "h": 141
+      },
+      {
+        "name": "1 этаж",
+        "file": "factory-1.svg",
+        "w": 131,
+        "h": 141
+      },
+      {
+        "name": "2 этаж",
+        "file": "factory-2.svg",
+        "w": 131,
+        "h": 141
+      },
+      {
+        "name": "3 этаж",
+        "file": "factory-3.svg",
+        "w": 131,
+        "h": 141
+      }
+    ]
+  },
+  {
+    "id": "groundzero",
+    "name": "Грунт-Зеро",
+    "layers": [
+      {
+        "name": "Наземный уровень",
+        "file": "groundzero-0.svg",
+        "w": 349,
+        "h": 488
+      },
+      {
+        "name": "Подземный уровень",
+        "file": "groundzero-1.svg",
+        "w": 349,
+        "h": 488
+      },
+      {
+        "name": "1 этаж",
+        "file": "groundzero-2.svg",
+        "w": 349,
+        "h": 488
+      },
+      {
+        "name": "2 этаж",
+        "file": "groundzero-3.svg",
+        "w": 349,
+        "h": 488
+      },
+      {
+        "name": "3 этаж",
+        "file": "groundzero-4.svg",
+        "w": 349,
+        "h": 488
+      }
+    ]
+  },
+  {
+    "id": "interchange",
+    "name": "Развязка",
+    "layers": [
+      {
+        "name": "Наземный уровень",
+        "file": "interchange-0.svg",
+        "w": 1128,
+        "h": 947
+      },
+      {
+        "name": "1 этаж",
+        "file": "interchange-1.svg",
+        "w": 1128,
+        "h": 947
+      },
+      {
+        "name": "2 этаж",
+        "file": "interchange-2.svg",
+        "w": 1128,
+        "h": 947
+      }
+    ]
+  },
+  {
+    "id": "lab",
+    "name": "Лаборатория",
+    "layers": [
+      {
+        "name": "Технический уровень",
+        "file": "lab-0.svg",
+        "w": 720,
+        "h": 586
+      },
+      {
+        "name": "1 уровень",
+        "file": "lab-1.svg",
+        "w": 720,
+        "h": 586
+      },
+      {
+        "name": "2 уровень",
+        "file": "lab-2.svg",
+        "w": 720,
+        "h": 586
+      }
+    ]
+  },
+  {
+    "id": "lighthouse",
+    "name": "Маяк",
+    "layers": [
+      {
+        "name": "Основной",
+        "file": "lighthouse-0.svg",
+        "w": 1059,
+        "h": 1723
+      }
+    ]
+  },
+  {
+    "id": "reserve",
+    "name": "Резерв",
+    "layers": [
+      {
+        "name": "Наземный уровень",
+        "file": "reserve-0.svg",
+        "w": 827,
+        "h": 761
+      },
+      {
+        "name": "Бункеры",
+        "file": "reserve-1.svg",
+        "w": 827,
+        "h": 761
+      }
+    ]
+  },
+  {
+    "id": "shoreline",
+    "name": "Берег",
+    "layers": [
+      {
+        "name": "Наземный уровень",
+        "file": "shoreline-0.svg",
+        "w": 1560,
+        "h": 1032
+      },
+      {
+        "name": "Подземный уровень",
+        "file": "shoreline-1.svg",
+        "w": 1560,
+        "h": 1032
+      },
+      {
+        "name": "1 этаж",
+        "file": "shoreline-2.svg",
+        "w": 1560,
+        "h": 1032
+      },
+      {
+        "name": "2 этаж",
+        "file": "shoreline-3.svg",
+        "w": 1560,
+        "h": 1032
+      },
+      {
+        "name": "3 этаж",
+        "file": "shoreline-4.svg",
+        "w": 1560,
+        "h": 1032
+      }
+    ]
+  },
+  {
+    "id": "streets",
+    "name": "Улицы Таркова",
+    "layers": [
+      {
+        "name": "Наземный уровень",
+        "file": "streets-0.svg",
+        "w": 605,
+        "h": 832
+      },
+      {
+        "name": "Подземный уровень",
+        "file": "streets-1.svg",
+        "w": 605,
+        "h": 832
+      },
+      {
+        "name": "1 этаж",
+        "file": "streets-2.svg",
+        "w": 605,
+        "h": 832
+      },
+      {
+        "name": "2 этаж",
+        "file": "streets-3.svg",
+        "w": 605,
+        "h": 832
+      },
+      {
+        "name": "3 этаж",
+        "file": "streets-4.svg",
+        "w": 605,
+        "h": 832
+      },
+      {
+        "name": "4 этаж",
+        "file": "streets-5.svg",
+        "w": 605,
+        "h": 832
+      },
+      {
+        "name": "5 этаж",
+        "file": "streets-6.svg",
+        "w": 605,
+        "h": 832
+      }
+    ]
+  },
+  {
+    "id": "terminal",
+    "name": "Терминал",
+    "layers": [
+      {
+        "name": "Наземный уровень",
+        "file": "terminal-0.svg",
+        "w": 888,
+        "h": 1044
+      },
+      {
+        "name": "1 этаж",
+        "file": "terminal-1.svg",
+        "w": 888,
+        "h": 1044
+      }
+    ]
+  },
+  {
+    "id": "woods",
+    "name": "Лес",
+    "layers": [
+      {
+        "name": "Основной",
+        "file": "woods-0.svg",
+        "w": 1473,
+        "h": 1421
+      }
+    ]
+  }
+]
