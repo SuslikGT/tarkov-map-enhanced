@@ -230,6 +230,13 @@ async function boot() {
 
   buildFilters();
   window.api.onScreenshots(payload => onScreenshots(payload));
+  window.api.onMapsProgress(p => {
+    if (!p || !p.total) return;
+    const base = Math.max(0, (p.index || 0));
+    const part = p.phase === 'progress' ? (p.percent || 0) / 100 : (p.phase === 'done' ? 1 : 0);
+    setQualityBar(Math.round((base + part) / p.total * 100));
+  });
+  updateQualityState();
 
   if (S.settings.screenshotsDir) {
     el('folderPath').textContent = S.settings.screenshotsDir;
@@ -247,6 +254,98 @@ function applySettings(s) {
   el('setWatchOnStart').checked = !!s.watchOnStart;
   el('setTrailMax').value = s.trailMax || 60;
   if (el('setLooseAll')) el('setLooseAll').checked = !!s.enabledCats?.looseLoot;
+
+  const q = s.mapQuality === 'lazy' || s.mapQuality === 'full' ? s.mapQuality : 'compact';
+  document.querySelectorAll('input[name="mapQuality"]').forEach(r => { r.checked = r.value === q; });
+}
+
+// ---------- качество карт ----------
+function mapQuality() {
+  const q = S.settings && S.settings.mapQuality;
+  return q === 'lazy' || q === 'full' ? q : 'compact';
+}
+
+function allSvgFiles() {
+  return Object.values(S.maps || {}).map(m => m && m.svgFile).filter(Boolean);
+}
+
+function setQualityBar(percent) {
+  const bar = el('qualityBar');
+  const fill = el('qualityBarFill');
+  if (!bar || !fill) return;
+  if (percent == null || percent <= 0) { bar.hidden = true; fill.style.width = '0%'; return; }
+  bar.hidden = false;
+  fill.style.width = Math.max(0, Math.min(100, percent)) + '%';
+}
+
+async function updateQualityState() {
+  const state = el('qualityState');
+  if (!state) return null;
+  const files = allSvgFiles();
+  const st = await window.api.mapsStatus(files);
+  S.mapsDirectory = st.dir || '';
+  S.mapsDownloaded = {};
+  for (const f of (st.files || [])) S.mapsDownloaded[f.file] = f.downloaded;
+  const done = (st.files || []).filter(f => f.downloaded).length;
+  const q = mapQuality();
+  const cur = S.maps[S.mapId] && S.maps[S.mapId].svgFile;
+  const curDone = cur && S.mapsDownloaded[cur];
+
+  state.classList.remove('ok', 'err', 'work');
+  if (q === 'compact') {
+    state.textContent = 'Карты из программы. В максимальном качестве скачано: ' + done + ' из ' + files.length + '.';
+  } else if (q === 'lazy') {
+    state.textContent = (curDone ? 'Текущая карта уже в максимальном качестве. ' : 'Текущая карта догрузится при открытии. ')
+      + 'Скачано ' + done + ' из ' + files.length + '.';
+  } else {
+    state.textContent = done === files.length
+      ? 'Все карты в максимальном качестве (' + files.length + ').'
+      : 'Скачано ' + done + ' из ' + files.length + '.';
+  }
+  if (S.mapsDirectory) state.title = 'Папка карт: ' + S.mapsDirectory;
+  return st;
+}
+
+async function downloadMaps(files) {
+  const list = (files || []).filter(Boolean);
+  if (!list.length) return { ok: true, results: [] };
+  const state = el('qualityState');
+  if (state) { state.className = 'quality-state work'; state.textContent = 'Скачиваю карты с GitHub…'; }
+  setQualityBar(1);
+  let res;
+  try {
+    res = await window.api.mapsDownload(list);
+  } catch (e) {
+    if (state) { state.className = 'quality-state err'; state.textContent = 'Ошибка загрузки: ' + e.message; }
+    setQualityBar(0);
+    return { ok: false, results: [] };
+  }
+  setQualityBar(0);
+  await updateQualityState();
+  const failed = (res.results || []).filter(r => !r.ok);
+  if (state) {
+    if (failed.length) {
+      state.className = 'quality-state err';
+      state.textContent = 'Не удалось скачать ' + failed.length + ' из ' + list.length + ': '
+        + failed.map(f => f.file).join(', ') + (failed[0].error ? ' (' + failed[0].error + ')' : '');
+    } else {
+      state.className = 'quality-state ok';
+      state.textContent = 'Готово: ' + (res.results || []).filter(r => !r.skipped).length + ' карт скачано в максимальном качестве.';
+    }
+  }
+  return res;
+}
+
+async function ensureMapQuality(id) {
+  const map = S.maps[id];
+  if (!map || !map.svgFile) return false;
+  if (mapQuality() === 'compact') return false;
+  const st = await window.api.mapsStatus([map.svgFile]);
+  if (st.files && st.files[0] && st.files[0].downloaded) return false;
+  const res = await downloadMaps([map.svgFile]);
+  const ok = !!(res.results && res.results[0] && res.results[0].ok);
+  if (ok) await selectMap(id, { noFetch: true });
+  return ok;
 }
 
 // ---------- карта ----------
@@ -264,7 +363,7 @@ function buildMapSelect() {
   sel.onchange = () => selectMap(sel.value);
 }
 
-async function selectMap(id) {
+async function selectMap(id, opts) {
   const map = S.maps[id];
   if (!map || !map.svgFile) return;
   S.mapId = id;
@@ -302,6 +401,7 @@ async function selectMap(id) {
   window.api.settingsSet({ lastMap: id });
   fitView();
   refilterPoints();
+  if (!(opts && opts.noFetch)) ensureMapQuality(id);
 }
 
 // этажи = группы внутри одного SVG, как на tarkov.dev
@@ -1496,6 +1596,27 @@ function bindUI() {
       if (inp) inp.checked = e.target.checked;
       window.api.settingsSet({ layerOn: S.layersOn });
       draw();
+    };
+  }
+
+  document.querySelectorAll('input[name="mapQuality"]').forEach(r => {
+    r.onchange = async e => {
+      if (!e.target.checked) return;
+      const v = e.target.value;
+      S.settings.mapQuality = v;
+      window.api.settingsSet({ mapQuality: v });
+      await updateQualityState();
+      if (v === 'lazy') ensureMapQuality(S.mapId);
+      else if (v === 'full') downloadMaps(allSvgFiles());
+    };
+  });
+  if (el('btnMapDownload')) {
+    el('btnMapDownload').onclick = () => downloadMaps(allSvgFiles());
+  }
+  if (el('btnMapFolder')) {
+    el('btnMapFolder').onclick = async () => {
+      const dir = await window.api.mapsDir();
+      window.api.openPath(dir);
     };
   }
 

@@ -6,6 +6,15 @@ contextBridge.exposeInMainWorld('api', {
   loadMapsFull: () => ipcRenderer.invoke('data:mapsFull'),
   markerUrl: (file) => ipcRenderer.invoke('assets:marker', file),
 
+  mapsDir: () => ipcRenderer.invoke('maps:dir'),
+  mapsStatus: (files) => ipcRenderer.invoke('maps:status', files),
+  mapsDownload: (files) => ipcRenderer.invoke('maps:download', files),
+  onMapsProgress: (cb) => {
+    const h = (_e, p) => cb(p);
+    ipcRenderer.on('maps:progress', h);
+    return () => ipcRenderer.removeListener('maps:progress', h);
+  },
+
   settingsAll: () => ipcRenderer.invoke('settings:all'),
   settingsSet: (patch) => ipcRenderer.invoke('settings:set', patch),
 

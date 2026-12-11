@@ -155,6 +155,39 @@
         обращается к её процессу — только к вашим файлам скриншотов.
       </div>
 
+      <div class="quality">
+        <div class="quality-title">Качество карт</div>
+        <label class="quality-opt">
+          <input type="radio" name="mapQuality" value="compact">
+          <span>
+            <b>Сжатая</b>
+            <i>Встроена в программу, занимает минимум места. Запуск сразу, без интернета.</i>
+          </span>
+        </label>
+        <label class="quality-opt">
+          <input type="radio" name="mapQuality" value="lazy">
+          <span>
+            <b>Подзагрузка</b>
+            <i>Качественная карта скачивается с GitHub, когда вы её открываете. Остальные остаются сжатыми.</i>
+          </span>
+        </label>
+        <label class="quality-opt">
+          <input type="radio" name="mapQuality" value="full">
+          <span>
+            <b>Максимальное качество</b>
+            <i>Сразу скачать все 11 карт с GitHub. Нужен интернет один раз, дальше всё локально.</i>
+          </span>
+        </label>
+        <div class="quality-state" id="qualityState"></div>
+        <div class="quality-bar" id="qualityBar" hidden>
+          <div class="quality-bar-fill" id="qualityBarFill"></div>
+        </div>
+        <div class="quality-actions">
+          <button class="btn small" id="btnMapDownload">Скачать сейчас</button>
+          <button class="btn ghost small" id="btnMapFolder">Открыть папку карт</button>
+        </div>
+      </div>
+
       <div class="about">
         <div class="about-row"><span>Программа</span><b>Tarkov Map Enhanced</b></div>
         <div class="about-row"><span>Автор</span><b>SuslikGT</b></div>

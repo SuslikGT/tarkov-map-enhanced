@@ -384,6 +384,42 @@ select:focus { border-color: var(--accent); }
   border-radius: 8px; padding: 10px 12px;
 }
 
+/* ---------- качество карт ---------- */
+.quality {
+  margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.quality-title { font-size: 12.5px; font-weight: 600; color: var(--txt); }
+.quality-opt {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 9px 11px; border: 1px solid var(--line);
+  border-radius: 8px; cursor: pointer; background: var(--bg);
+  transition: border-color .15s;
+}
+.quality-opt:hover { border-color: var(--accent); }
+.quality-opt input[type="radio"] {
+  margin-top: 2px; width: 15px; height: 15px;
+  accent-color: var(--accent); cursor: pointer; flex: none;
+}
+.quality-opt span { display: flex; flex-direction: column; gap: 3px; }
+.quality-opt b { font-size: 12px; font-weight: 600; color: var(--txt); }
+.quality-opt i { font-style: normal; font-size: 11px; color: var(--txt-mute); line-height: 1.5; }
+.quality-opt:has(input:checked) { border-color: var(--accent); background: rgba(255,43,43,.08); }
+.quality-state { font-size: 11px; color: var(--txt-dim); }
+.quality-state.ok { color: #6ad07a; }
+.quality-state.err { color: #ff7a68; }
+.quality-state.work { color: #d9a94a; }
+.quality-bar {
+  height: 5px; border-radius: 3px; overflow: hidden;
+  background: var(--line-soft);
+}
+.quality-bar-fill {
+  height: 100%; width: 0; background: var(--accent);
+  transition: width .2s ease;
+}
+.quality-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+
 
 /* ---------- о программе ---------- */
 .about {

@@ -293,9 +293,107 @@ function compareVersions(a, b) {
 
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));
 
+// ---------- качество карт ----------
+const MAPS_OWNER = 'SuslikGT';
+const MAPS_REPO = 'tarkov-map-enhanced';
+const MAPS_TAG = 'maps-v1';
+
+function mapsDir() {
+  const d = path.join(app.getPath('userData'), 'maps');
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+}
+
+function localMapPath(file) {
+  const safe = path.basename(String(file || ''));
+  if (!safe || !/\.svg$/i.test(safe)) return null;
+  const p = path.join(mapsDir(), safe);
+  return fs.existsSync(p) ? p : null;
+}
+
+function fetchToFile(url, dest, onProgress) {
+  return new Promise((resolve, reject) => {
+    const follow = (u, depth) => {
+      const req = https.get(u, {
+        headers: { 'User-Agent': 'TarkovMapEnhanced', Accept: '*/*' }
+      }, r => {
+        if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && depth < 6) {
+          r.resume();
+          return follow(new URL(r.headers.location, u).href, depth + 1);
+        }
+        if (r.statusCode !== 200) { r.resume(); return reject(new Error('HTTP ' + r.statusCode)); }
+        const len = Number(r.headers['content-length'] || 0);
+        const tmp = dest + '.part';
+        const ws = fs.createWriteStream(tmp);
+        let got = 0;
+        r.on('data', c => {
+          got += c.length;
+          if (onProgress) onProgress(got, len);
+        });
+        r.pipe(ws);
+        ws.on('finish', () => ws.close(() => {
+          try { fs.renameSync(tmp, dest); } catch (e) { return reject(e); }
+          resolve(got);
+        }));
+        ws.on('error', reject);
+      });
+      req.on('error', reject);
+      req.setTimeout(60000, () => req.destroy(new Error('Таймаут')));
+    };
+    follow(url, 0);
+  });
+}
+
+ipcMain.handle('maps:dir', () => mapsDir());
+
+ipcMain.handle('maps:status', (_e, files) => {
+  const list = Array.isArray(files) ? files : [];
+  return {
+    dir: mapsDir(),
+    tag: MAPS_TAG,
+    files: list.map(f => ({ file: path.basename(String(f)), downloaded: !!localMapPath(f) }))
+  };
+});
+
+ipcMain.handle('maps:download', async (_e, files) => {
+  const list = (Array.isArray(files) ? files : [])
+    .map(f => path.basename(String(f || '')))
+    .filter(f => /\.svg$/i.test(f));
+  const results = [];
+  for (let i = 0; i < list.length; i++) {
+    const file = list[i];
+    const send = payload => {
+      if (win && !win.isDestroyed()) win.webContents.send('maps:progress', payload);
+    };
+    if (localMapPath(file)) { results.push({ file, ok: true, skipped: true }); continue; }
+    const url = `https://github.com/${MAPS_OWNER}/${MAPS_REPO}/releases/download/${MAPS_TAG}/${encodeURIComponent(file)}`;
+    const dest = path.join(mapsDir(), file);
+    send({ file, index: i, total: list.length, phase: 'start' });
+    try {
+      await fetchToFile(url, dest, (got, total) => {
+        send({ file, index: i, total: list.length, phase: 'progress', got, bytes: total, percent: total ? Math.round(got / total * 100) : 0 });
+      });
+      const head = fs.readFileSync(dest, 'utf8').slice(0, 300);
+      if (!/<svg/i.test(head)) {
+        fs.unlinkSync(dest);
+        throw new Error('файл повреждён');
+      }
+      results.push({ file, ok: true });
+      send({ file, index: i, total: list.length, phase: 'done' });
+    } catch (err) {
+      try { if (fs.existsSync(dest)) fs.unlinkSync(dest); } catch {}
+      results.push({ file, ok: false, error: err.message });
+      send({ file, index: i, total: list.length, phase: 'error', error: err.message });
+    }
+  }
+  return { ok: results.every(r => r.ok), results };
+});
+
 ipcMain.handle('map:readSvg', (_e, file) => {
-  const safe = path.basename(file);
-  const p = path.join(__dirname, '..', 'assets', 'maps', safe);
+  const safe = path.basename(String(file || ''));
+  // Скачанная качественная карта важнее встроенной сжатой
+  const local = localMapPath(safe);
+  const p = local || path.join(__dirname, '..', 'assets', 'maps', safe);
   if (!fs.existsSync(p)) return null;
   return fs.readFileSync(p, 'utf8');
 });
