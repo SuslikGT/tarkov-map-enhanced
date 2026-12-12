@@ -3,19 +3,18 @@
 // Сканер цен: снимок области у курсора, OCR, поиск предмета по названию,
 // оверлей с ценой и суммой найденных предметов.
 // F8 — включить/выключить оверлей, F9 — сбросить сумму.
-// Работает только по пикселям экрана и не читает память игры.
+// Память игры не читается, только пиксели экрана.
 
 const { app, BrowserWindow, screen, desktopCapturer, globalShortcut, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
 
 let settingsRef = null;
 let mainWindow = null;
 let overlay = null;
 let overlayReady = false;
 let busyWin = null;
-let busyReady = false;
 let workerPromise = null;
 let busy = false;
 let enabled = false;
@@ -26,6 +25,7 @@ let lastMatch = null;
 let lastText = '';
 let lastScanAt = 0;
 let lastDetected = null;
+let lastHash = null;
 let hideTimer = null;
 
 let hoverTimer = null;
@@ -33,8 +33,10 @@ let hoverLast = null;
 let hoverStillSince = 0;
 let lastAutoAt = 0;
 
-let gameCache = { at: 0, running: false };
-let fgCache = { at: 0, value: false };
+// состояние игры обновляется в фоне, в горячем пути только читается кэш
+const gameCache = { at: 0, running: false, refreshing: false };
+const fgCache = { at: 0, value: false, refreshing: false };
+let gameTimer = null;
 
 const LANGS = [
   ['rus', path.join(__dirname, '..', 'node_modules', '@tesseract.js-data', 'rus', '4.0.0', 'rus.traineddata.gz')],
@@ -113,38 +115,45 @@ async function getWorker() {
   return workerPromise;
 }
 
+function refreshGameState() {
+  if (gameCache.refreshing) return;
+  gameCache.refreshing = true;
+  execFile('tasklist', ['/FI', 'IMAGENAME eq EscapeFromTarkov.exe', '/FO', 'CSV', '/NH'], {
+    windowsHide: true,
+    timeout: 3000
+  }, (err, stdout) => {
+    gameCache.refreshing = false;
+    gameCache.at = Date.now();
+    gameCache.running = !err && /EscapeFromTarkov\.exe/i.test(stdout || '');
+    if (gameCache.running) refreshForeground();
+  });
+}
+
+function refreshForeground() {
+  if (fgCache.refreshing) return;
+  fgCache.refreshing = true;
+  const ps = [
+    "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);';",
+    '$h=[W.U]::GetForegroundWindow();',
+    '$p=0;',
+    '[W.U]::GetWindowThreadProcessId($h,[ref]$p) | Out-Null;',
+    '$g=(Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue | Select-Object -First 1);',
+    "if($g -and $g.Id -eq $p){'1'}else{'0'}"
+  ].join(' ');
+  execFile('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+    fgCache.refreshing = false;
+    fgCache.at = Date.now();
+    fgCache.value = !err && String(stdout || '').trim() === '1';
+  });
+}
+
 function gameRunning() {
-  const now = Date.now();
-  if (now - gameCache.at < 2000) return gameCache.running;
-  let running = false;
-  try {
-    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq EscapeFromTarkov.exe', '/FO', 'CSV', '/NH'], {
-      windowsHide: true,
-      timeout: 3000
-    }).toString();
-    running = /EscapeFromTarkov\.exe/i.test(out);
-  } catch { running = false; }
-  gameCache = { at: now, running };
-  return running;
+  if (Date.now() - gameCache.at > 5000) refreshGameState();
+  return gameCache.running;
 }
 
 function gameForeground() {
-  const now = Date.now();
-  if (now - fgCache.at < 1500) return fgCache.value;
-  fgCache = { at: now, value: false };
-  if (!gameRunning()) return false;
-  try {
-    const ps = [
-      "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);';",
-      '$h=[W.U]::GetForegroundWindow();',
-      '$p=0;',
-      '[W.U]::GetWindowThreadProcessId($h,[ref]$p) | Out-Null;',
-      '$g=(Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue | Select-Object -First 1);',
-      "if($g -and $g.Id -eq $p){'1'}else{'0'}"
-    ].join(' ');
-    const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 4000 }).toString().trim();
-    fgCache = { at: now, value: out === '1' };
-  } catch { fgCache = { at: now, value: false }; }
+  if (Date.now() - fgCache.at > 5000 && gameCache.running) refreshForeground();
   return fgCache.value;
 }
 
@@ -197,7 +206,6 @@ function ensureBusy() {
   });
   busyWin.setIgnoreMouseEvents(true);
   busyWin.setAlwaysOnTop(true, 'screen-saver');
-  busyWin.webContents.on('did-finish-load', () => { busyReady = true; });
   busyWin.loadFile(path.join(__dirname, 'scanner-busy.html'));
   return busyWin;
 }
@@ -238,6 +246,24 @@ function hideOverlay() {
   if (overlay && !overlay.isDestroyed()) overlay.hide();
 }
 
+function imageHash(img) {
+  const bmp = img.toBitmap();
+  let h = 0;
+  for (let i = 0; i < bmp.length; i += 4 * 97) {
+    h = (h * 31 + bmp[i] + bmp[i + 1] * 3 + bmp[i + 2] * 7) | 0;
+  }
+  return h;
+}
+
+function isBlack(img) {
+  const bmp = img.toBitmap();
+  let lit = 0;
+  for (let i = 0; i < bmp.length; i += 4 * 131) {
+    if (bmp[i] + bmp[i + 1] + bmp[i + 2] > 24) lit++;
+  }
+  return lit < 3;
+}
+
 async function captureAroundCursor() {
   const cur = screen.getCursorScreenPoint();
   const disp = screen.getDisplayNearestPoint(cur);
@@ -254,27 +280,14 @@ async function captureAroundCursor() {
   const img = src.thumbnail;
   const size = img.getSize();
   const cw = Math.min(820, size.width);
-  const ch = Math.min(360, size.height);
+  const ch = Math.min(300, size.height);
   const px = Math.round((cur.x - disp.bounds.x) * (size.width / disp.size.width));
   const py = Math.round((cur.y - disp.bounds.y) * (size.height / disp.size.height));
   const x = Math.max(0, Math.min(size.width - cw, px - Math.round(cw / 2)));
   const y = Math.max(0, Math.min(size.height - ch, py - Math.round(ch / 2)));
   const cropped = img.crop({ x, y, width: cw, height: ch });
-
-  try {
-    const bmp = cropped.toBitmap();
-    let lit = 0;
-    for (let i = 0; i < bmp.length; i += 4 * 131) {
-      if (bmp[i] + bmp[i + 1] + bmp[i + 2] > 24) lit++;
-    }
-    if (lit < 3) throw new Error('Экран пуст: захват недоступен (сессия заблокирована?)');
-  } catch (e) {
-    if (/Экран пуст/.test(e.message)) throw e;
-  }
-
-  // лёгкое увеличение помогает мелкому тексту тултипа
-  const cs = cropped.getSize();
-  return cropped.resize({ width: Math.round(cs.width * 1.4), height: Math.round(cs.height * 1.4), quality: 'best' });
+  if (isBlack(cropped)) throw new Error('Экран пуст: захват недоступен (сессия заблокирована?)');
+  return cropped;
 }
 
 async function recognize(img) {
@@ -348,12 +361,28 @@ async function scan(opts) {
     if (!silent) showOverlay({ state: 'scan' }, true);
     showBusy();
     const img = await captureAroundCursor();
+    const hash = imageHash(img);
+    if (hash === lastHash && lastMatch && Date.now() - lastMatch.at < 3000) {
+      showOverlay({
+        state: 'item',
+        name: lastMatch.name,
+        short: lastMatch.short,
+        price: lastMatch.price,
+        total,
+        count,
+        size: lastMatch.size,
+        weight: lastMatch.weight
+      });
+      return { ok: true, matched: true, cached: true, name: lastMatch.name, price: lastMatch.price, total, count };
+    }
+    lastHash = hash;
     const text = await recognize(img);
     lastText = text;
     lastScanAt = Date.now();
     const item = matchText(text);
     if (!item) {
       if (!silent) showOverlay({ state: 'none' });
+      lastMatch = null;
       return { ok: true, matched: false, chars: text.length };
     }
     const price = priceOf(item);
@@ -368,7 +397,7 @@ async function scan(opts) {
       count += 1;
       lastDetected = { id: item.id, at: now, x: cur.x, y: cur.y };
     }
-    lastMatch = { name: item.name, price, at: now };
+    lastMatch = { name: item.name, short: item.short, price, at: now, size: item.sz, weight: item.w };
     showOverlay({
       state: 'item',
       name: item.name,
@@ -405,8 +434,7 @@ function pointInWindow(p, win) {
 function hoverTick() {
   if (!enabled || !overlayOn || busy) return;
   if (!settingsRef || settingsRef.get('scannerHover') === false) return;
-  if (!gameRunning()) return;
-  if (!gameForeground()) return;
+  if (!gameRunning() || !gameForeground()) return;
   const p = screen.getCursorScreenPoint();
   const now = Date.now();
   if (!hoverLast || Math.hypot(p.x - hoverLast.x, p.y - hoverLast.y) > 3) {
@@ -414,8 +442,8 @@ function hoverTick() {
     hoverStillSince = now;
     return;
   }
-  if (now - hoverStillSince < 450) return;
-  if (now - lastAutoAt < 900) return;
+  if (now - hoverStillSince < 250) return;
+  if (now - lastAutoAt < 450) return;
   if (mainWindow && mainWindow.isFocused() && pointInWindow(p, mainWindow)) return;
   lastAutoAt = now;
   scan({ silent: true });
@@ -425,7 +453,7 @@ function startHover() {
   if (hoverTimer) return;
   hoverLast = null;
   hoverStillSince = 0;
-  hoverTimer = setInterval(hoverTick, 250);
+  hoverTimer = setInterval(hoverTick, 200);
 }
 
 function stopHover() {
@@ -437,6 +465,7 @@ function toggleOverlay() {
   if (overlayOn) {
     ensureOverlay();
     getWorker().catch(() => {});
+    refreshGameState();
   } else {
     hideOverlay();
     hideBusy();
@@ -453,12 +482,15 @@ function setEnabled(value) {
     try { globalShortcut.register('F9', () => { clearSum(); }); } catch {}
     ensureOverlay();
     getWorker().catch(() => {});
+    refreshGameState();
     startHover();
+    if (!gameTimer) gameTimer = setInterval(refreshGameState, 5000);
   } else {
     stopHover();
     hideOverlay();
     hideBusy();
     overlayOn = false;
+    if (gameTimer) { clearInterval(gameTimer); gameTimer = null; }
   }
   return { enabled, overlayOn };
 }
