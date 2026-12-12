@@ -272,8 +272,11 @@ ipcMain.handle('app:checkUpdate', async () => {
 
     const latest = String(data.tag_name || '').replace(/^v/, '');
     const newer = compareVersions(latest, current) > 0;
-    const asset = (data.assets || []).find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
-      || (data.assets || []).find(a => /\.exe$/i.test(a.name));
+    const pickAsset = (assets) => (assets || []).find(a => /portable.*\.zip$/i.test(a.name))
+      || (assets || []).find(a => /\.zip$/i.test(a.name))
+      || (assets || []).find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
+      || (assets || []).find(a => /\.exe$/i.test(a.name));
+    const asset = pickAsset(data.assets);
 
     return {
       ok: true,
@@ -298,8 +301,13 @@ ipcMain.handle('app:checkUpdatesAuto', async () => {
     const info = countNewer(releases, current);
     const rel = info.release;
     // установщик предпочтительнее portable
-    const asset = rel && ((rel.assets || []).find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
-      || (rel.assets || []).find(a => /\.exe$/i.test(a.name)));
+    const asset = rel && (() => {
+      const assets = rel.assets || [];
+      return assets.find(a => /portable.*\.zip$/i.test(a.name))
+        || assets.find(a => /\.zip$/i.test(a.name))
+        || assets.find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
+        || assets.find(a => /\.exe$/i.test(a.name));
+    })();
     return {
       ok: true,
       current,
@@ -322,7 +330,8 @@ ipcMain.handle('app:downloadUpdate', async (_e, url) => {
     }
     const dir = path.join(app.getPath('downloads'), 'TarkovMapEnhanced');
     fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, 'TarkovMapEnhanced-' + Date.now() + '.exe');
+    const ext = /\.zip(\?|$)/i.test(String(url)) ? '.zip' : '.exe';
+    const file = path.join(dir, 'TarkovMapEnhanced-' + Date.now() + ext);
 
     const total = await new Promise((resolve, reject) => {
       const follow = (u, depth = 0) => {
@@ -361,9 +370,18 @@ ipcMain.handle('app:downloadUpdate', async (_e, url) => {
 ipcMain.handle('app:installUpdate', async (_e, file) => {
   if (!file || !fs.existsSync(file)) return { ok: false, error: 'Файл не найден' };
   try {
-    await shell.openPath(file);
-    setTimeout(() => { app.quit(); }, 1200);
-    return { ok: true };
+    // Портативный архив нельзя «установить» — открываем папку с ним.
+    // Неподписанный exe установщика Windows блокирует, поэтому exe не запускаем.
+    if (/\.zip$/i.test(file)) {
+      shell.showItemInFolder(file);
+      return {
+        ok: true,
+        kind: 'zip',
+        message: 'Архив скачан. Разблокируйте его (Свойства → Разблокировать), распакуйте и запустите Tarkov Map Enhanced.exe'
+      };
+    }
+    shell.showItemInFolder(file);
+    return { ok: true, kind: 'file', message: 'Файл скачан в папку загрузок' };
   } catch (e) {
     return { ok: false, error: e.message };
   }
