@@ -98,6 +98,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   watcher.init(settings);
+  scheduleAutoUpdate();
   watcher.onUpdate(payload => {
     if (win && !win.isDestroyed()) win.webContents.send('screenshots:update', payload);
   });
@@ -394,6 +395,131 @@ ipcMain.handle('app:installUpdate', async (_e, file) => {
     return { ok: false, error: e.message };
   }
 });
+
+
+// ---------- автоматическое обновление ----------
+function downloadToFile(url, file) {
+  return new Promise((resolve, reject) => {
+    const follow = (u, depth = 0) => {
+      const req = https.get(u, {
+        headers: { 'User-Agent': 'TarkovMapEnhanced', Accept: '*/*' }
+      }, r => {
+        if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && depth < 5) {
+          r.resume();
+          return follow(new URL(r.headers.location, u).href, depth + 1);
+        }
+        if (r.statusCode !== 200) return reject(new Error('Скачивание: ' + r.statusCode));
+        const ws = fs.createWriteStream(file);
+        let got = 0;
+        const len = Number(r.headers['content-length'] || 0);
+        r.on('data', c => {
+          got += c.length;
+          if (win && !win.isDestroyed() && len) {
+            win.webContents.send('update:progress', { got, total: len, percent: Math.round(got / len * 100) });
+          }
+        });
+        r.pipe(ws);
+        ws.on('finish', () => resolve(len || got));
+        ws.on('error', reject);
+      });
+      req.on('error', reject);
+    };
+    follow(url);
+  });
+}
+
+
+// ---------- автообновление: достаём app.asar из ZIP ----------
+const zlib = require('zlib');
+
+function extractFromZip(zipPath, suffix) {
+  const fd = fs.openSync(zipPath, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const tailLen = Math.min(size, 70000);
+    const tail = Buffer.alloc(tailLen);
+    fs.readSync(fd, tail, 0, tailLen, size - tailLen);
+    let eocd = -1;
+    for (let i = tailLen - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('ZIP повреждён (нет EOCD)');
+    const cdSize = tail.readUInt32LE(eocd + 12);
+    const cdOffset = tail.readUInt32LE(eocd + 16);
+    const cd = Buffer.alloc(cdSize);
+    fs.readSync(fd, cd, 0, cdSize, cdOffset);
+    let p2 = 0;
+    while (p2 + 46 <= cd.length) {
+      if (cd.readUInt32LE(p2) !== 0x02014b50) break;
+      const method = cd.readUInt16LE(p2 + 10);
+      const compSize = cd.readUInt32LE(p2 + 20);
+      const nameLen = cd.readUInt16LE(p2 + 28);
+      const extraLen = cd.readUInt16LE(p2 + 30);
+      const commentLen = cd.readUInt16LE(p2 + 32);
+      const localOffset = cd.readUInt32LE(p2 + 42);
+      const name = cd.slice(p2 + 46, p2 + 46 + nameLen).toString('utf8');
+      if (name.toLowerCase().endsWith(suffix.toLowerCase())) {
+        const lh = Buffer.alloc(30);
+        fs.readSync(fd, lh, 0, 30, localOffset);
+        const lNameLen = lh.readUInt16LE(26);
+        const lExtraLen = lh.readUInt16LE(28);
+        const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+        const data = Buffer.alloc(compSize);
+        fs.readSync(fd, data, 0, compSize, dataStart);
+        return method === 0 ? data : zlib.inflateRawSync(data);
+      }
+      p2 += 46 + nameLen + extraLen + commentLen;
+    }
+    throw new Error('в архиве нет ' + suffix);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+async function autoUpdateTick() {
+  if (settings.get('autoUpdate') === false) return;
+  const data = await githubJson('/repos/SuslikGT/tarkov-map-enhanced/releases/latest');
+  const latest = String(data.tag_name || '').replace(/^v/, '');
+  if (compareVersions(latest, displayVersion()) <= 0) return;
+
+  // Для тихой установки нужен именно архив с resources/app.asar.
+  const zipAsset = (data.assets || []).find(a => /\.zip$/i.test(a.name));
+  if (!zipAsset) return;
+
+  const dir = path.join(app.getPath('userData'), 'updates');
+  fs.mkdirSync(dir, { recursive: true });
+  const zipFile = path.join(dir, zipAsset.name);
+  await downloadToFile(zipAsset.browser_download_url, zipFile);
+
+  const asar = extractFromZip(zipFile, 'resources/app.asar');
+  if (!asar || asar.length < 20 * 1024 * 1024) throw new Error('app.asar в архиве слишком мал');
+  const asarNew = path.join(dir, 'app-' + latest + '.asar');
+  fs.writeFileSync(asarNew, asar);
+
+  if (win && !win.isDestroyed()) win.webContents.send('update:auto', { version: latest });
+  await new Promise(r => setTimeout(r, 4000));
+
+  // Подменяем app.asar после выхода программы и запускаем её снова.
+  const appDir = path.dirname(process.execPath);
+  const dest = path.join(appDir, 'resources', 'app.asar');
+  const bat = path.join(app.getPath('temp'), 'tme-selfupdate.cmd');
+  fs.writeFileSync(bat, [
+    '@echo off',
+    'timeout /t 3 /nobreak >nul',
+    'copy /Y "' + asarNew + '" "' + dest + '" >nul',
+    'timeout /t 1 /nobreak >nul',
+    'start "" "' + process.execPath + '"'
+  ].join('\r\n'), 'utf8');
+  const { spawn } = require('child_process');
+  spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  app.quit();
+}
+
+function scheduleAutoUpdate() {
+  if (!IS_INSTALLED) return;
+  setTimeout(() => autoUpdateTick().catch(() => {}), 20000);
+  setInterval(() => autoUpdateTick().catch(() => {}), 6 * 3600 * 1000);
+}
 
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));
 

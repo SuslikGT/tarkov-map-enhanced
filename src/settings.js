@@ -5,6 +5,7 @@ const { app } = require('electron');
 const DEFAULTS = {
   screenshotsDir: '',
   watchOnStart: true,
+  autoUpdate: true,
   lastMap: 'customs',
   playerColor: '#ff2b2b',
   showLooseLoot: false,

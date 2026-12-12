@@ -47,6 +47,11 @@ contextBridge.exposeInMainWorld('api', {
   checkUpdatesAuto: () => ipcRenderer.invoke('app:checkUpdatesAuto'),
   downloadUpdate: (url) => ipcRenderer.invoke('app:downloadUpdate', url),
   installUpdate: (file) => ipcRenderer.invoke('app:installUpdate', file),
+  onAutoUpdate: (cb) => {
+    const h = (_e, p) => cb(p);
+    ipcRenderer.on('update:auto', h);
+    return () => ipcRenderer.removeListener('update:auto', h);
+  },
   onUpdateProgress: (cb) => {
     const h = (_e, p) => cb(p);
     ipcRenderer.on('update:progress', h);

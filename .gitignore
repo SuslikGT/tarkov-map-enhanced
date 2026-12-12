@@ -13,3 +13,14 @@ assets/tiles/
 npm-debug.log*
 tools/
 mapcheck/
+
+dist-nsis/
+dist-nsis10/
+dist-nsis10b/
+*.7z
+portable-app*
+portable-new.exe
+release-body-*.json
+rel*.json
+upload*.json
+patch*.json

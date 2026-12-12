@@ -259,6 +259,7 @@ function applySettings(s) {
   document.documentElement.style.setProperty('--accent', s.playerColor || '#ff2b2b');
   el('setColor').value = s.playerColor || '#ff2b2b';
   el('setWatchOnStart').checked = !!s.watchOnStart;
+  if (el('setAutoUpdate')) el('setAutoUpdate').checked = s.autoUpdate !== false;
   el('setTrailMax').value = s.trailMax || 60;
   if (el('setLooseAll')) el('setLooseAll').checked = !!s.enabledCats?.looseLoot;
 
@@ -368,6 +369,23 @@ function showUpdateBanner(info) {
       }
     };
   }
+}
+
+// Автоустановка: main скачивает установщик и запускает тихую установку.
+if (window.api && window.api.onAutoUpdate) {
+  window.api.onAutoUpdate(info => {
+    const banner = el('updateBanner');
+    const text = el('updateBannerText');
+    if (!banner || !text) return;
+    text.textContent = 'Устанавливается обновление ' + ((info && info.version) || '') + ' — программа перезапустится';
+    banner.hidden = false;
+    const dl = el('updateBannerDownload');
+    if (dl) dl.hidden = true;
+    const open = el('updateBannerOpen');
+    if (open) open.hidden = true;
+    const hide = el('updateBannerHide');
+    if (hide) hide.hidden = true;
+  });
 }
 
 async function checkAutoUpdates() {
@@ -2478,6 +2496,10 @@ function bindUI() {
   el('setWatchOnStart').onchange = e => {
     S.settings.watchOnStart = e.target.checked;
     window.api.settingsSet({ watchOnStart: e.target.checked });
+  };
+  if (el('setAutoUpdate')) el('setAutoUpdate').onchange = e => {
+    S.settings.autoUpdate = e.target.checked;
+    window.api.settingsSet({ autoUpdate: e.target.checked });
   };
   el('setTrailMax').onchange = e => {
     const v = Math.max(5, Math.min(500, +e.target.value || 60));
