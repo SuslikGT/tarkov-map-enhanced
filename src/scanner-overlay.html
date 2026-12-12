@@ -54,12 +54,18 @@
       body.innerHTML = '<div class="muted">F8 — оверлей, F9 — сброс</div>';
       return;
     }
-    title.textContent = p.short || p.name || 'Предмет';
+    title.textContent = p.name || p.short || 'Предмет';
     body.innerHTML = '';
     const price = document.createElement('div');
     price.className = 'price';
     price.textContent = fmt(p.price);
     body.appendChild(price);
+    if (p.short && p.name && p.short !== p.name) {
+      const sub = document.createElement('div');
+      sub.className = 'muted';
+      sub.textContent = p.short;
+      body.appendChild(sub);
+    }
     if (p.size) {
       const meta = document.createElement('div');
       meta.className = 'row';

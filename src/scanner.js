@@ -25,6 +25,7 @@ let lastMatch = null;
 let lastText = '';
 let lastScanAt = 0;
 let lastDetected = null;
+let lastCountPos = null;
 let lastHash = null;
 let hideTimer = null;
 
@@ -96,6 +97,7 @@ function loadItems() {
       sz: it.sz || '',
       w: it.w != null ? it.w : null,
       tokens: tokens(it.n),
+      tokenSet: new Set(tokens(it.n)),
       grams: bigrams(it.n)
     };
   }
@@ -379,7 +381,8 @@ function matchText(text) {
     if (grams.size < 3) continue;
     const tk = new Set(tokens(line));
     if (!tk.size) continue;
-    data.push({ norm: norm(line), grams, tokens: tk });
+    const meaning = new Set(Array.from(tk).filter(t => t.length >= 3 && !/^\d+$/.test(t)));
+    data.push({ norm: norm(line), grams, tokens: tk, meaning });
   }
   if (!data.length) return null;
 
@@ -400,16 +403,24 @@ function matchText(text) {
     const it = all[id];
     const nm = norm(it.name);
     for (const d of data) {
-      let hit = 0;
-      for (const t of it.tokens) if (d.tokens.has(t)) hit++;
-      const cover = it.tokens.length ? hit / it.tokens.length : 0;
       const sim = dice(d.grams, it.grams);
-      let score = 0.6 * sim + 0.4 * cover;
-      if (it.short && d.norm.includes(norm(it.short))) score = Math.min(1, score + 0.06);
+      let lineCover = 0;
+      if (d.meaning.size) {
+        let lhit = 0;
+        for (const t of d.meaning) if (it.tokenSet.has(t)) lhit++;
+        lineCover = lhit / d.meaning.size;
+      } else {
+        let hit = 0;
+        for (const t of d.tokens) if (it.tokenSet.has(t)) hit++;
+        lineCover = d.tokens.size ? hit / d.tokens.size : 0;
+      }
+      let score = 0.45 * sim + 0.55 * lineCover;
       if (nm === d.norm) score = 1;
-      if (score > bestScore) {
+      const better = score > bestScore + 0.02
+        || (best && Math.abs(score - bestScore) <= 0.02 && it.tokens.length > best.tokens.length);
+      if (better) {
         if (bestName && bestName !== nm) secondScore = Math.max(secondScore, bestScore);
-        bestScore = score;
+        bestScore = Math.max(bestScore, score);
         best = it;
         bestName = nm;
       } else if (score > secondScore && nm !== bestName) {
@@ -492,15 +503,7 @@ async function scan(opts) {
     const price = priceOf(item);
     const cur = screen.getCursorScreenPoint();
     const now = Date.now();
-    const repeat = lastDetected
-      && lastDetected.id === item.id
-      && now - lastDetected.at < 4000
-      && Math.hypot(cur.x - lastDetected.x, cur.y - lastDetected.y) < 30;
-    if (!repeat && price != null) {
-      total += price;
-      count += 1;
-      lastDetected = { id: item.id, at: now, x: cur.x, y: cur.y };
-    }
+    if (price != null) accumulate(price, cur.x, cur.y);
     lastMatch = { name: item.name, short: item.short, price, at: now, size: item.sz, weight: item.w };
     showOverlay({
       state: 'item',
@@ -522,10 +525,20 @@ async function scan(opts) {
   }
 }
 
+function accumulate(price, x, y) {
+  // пока курсор на том же месте — повторно не считаем
+  if (lastCountPos && Math.hypot(x - lastCountPos.x, y - lastCountPos.y) < 16) return false;
+  total += price;
+  count += 1;
+  lastCountPos = { x, y };
+  return true;
+}
+
 function clearSum() {
   total = 0;
   count = 0;
   lastDetected = null;
+  lastCountPos = null;
   showOverlay({ state: 'cleared' });
 }
 
