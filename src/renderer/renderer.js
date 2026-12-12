@@ -245,6 +245,8 @@ async function boot() {
   });
   updateQualityState();
   startAutoUpdateCheck();
+  setTimeout(() => ttSync(false), 5000);
+  setInterval(() => ttSync(false), 15 * 60 * 1000);
 
   if (S.settings.screenshotsDir) {
     el('folderPath').textContent = S.settings.screenshotsDir;
@@ -261,6 +263,9 @@ function applySettings(s) {
   el('setColor').value = s.playerColor || '#ff2b2b';
   el('setWatchOnStart').checked = !!s.watchOnStart;
   if (el('setAutoUpdate')) el('setAutoUpdate').checked = s.autoUpdate !== false;
+  if (el('setTtEnabled')) el('setTtEnabled').checked = !!s.ttEnabled;
+  if (el('setTtToken')) el('setTtToken').value = s.ttToken || '';
+  updateTtLevelUI();
   el('setTrailMax').value = s.trailMax || 60;
   if (el('setLooseAll')) el('setLooseAll').checked = !!s.enabledCats?.looseLoot;
 
@@ -390,6 +395,49 @@ if (window.api && window.api.onAutoUpdate) {
     const hide = el('updateBannerHide');
     if (hide) hide.hidden = true;
   });
+}
+
+function setTtState(text, cls) {
+  const node = el('ttState');
+  if (!node) return;
+  node.textContent = text || '';
+  node.className = 'quality-state' + (cls ? ' ' + cls : '');
+}
+
+function updateTtLevelUI() {
+  const node = el('ttLevel');
+  if (!node) return;
+  const st = S.settings || {};
+  if (!st.ttEnabled || st.ttLevel == null) { node.hidden = true; node.textContent = ''; return; }
+  node.hidden = false;
+  node.textContent = ' · ур. ' + st.ttLevel + (st.ttXp != null ? ' · ' + Number(st.ttXp).toLocaleString('ru-RU') + ' XP' : '');
+}
+
+async function ttSync(manual) {
+  const st = S.settings || {};
+  if (!st.ttEnabled) { if (manual) setTtState('Синхронизация выключена', ''); return; }
+  if (!st.ttToken) { if (manual) setTtState('Укажите токен TarkovTracker', 'err'); return; }
+  if (manual) setTtState('Синхронизация…', 'work');
+  let r;
+  try { r = await window.api.ttSync(st.ttToken); }
+  catch (e) { setTtState('Ошибка: ' + e.message, 'err'); return; }
+  if (!r || !r.ok) { setTtState('Ошибка: ' + ((r && r.error) || 'нет связи'), 'err'); return; }
+  const tasks = {};
+  for (const t of (r.tasks || [])) if (t.complete) tasks[t.id] = true;
+  const objs = {};
+  for (const o of (r.objectives || [])) if (o.complete) objs[o.id] = true;
+  st.ttTasks = tasks;
+  st.ttObjectives = objs;
+  st.ttLevel = r.level;
+  st.ttXp = r.xp;
+  st.ttSyncedAt = Date.now();
+  window.api.settingsSet({ ttTasks: tasks, ttObjectives: objs, ttLevel: r.level, ttXp: r.xp, ttSyncedAt: st.ttSyncedAt });
+  updateTtLevelUI();
+  renderCanvas();
+  if (typeof renderTasksList === 'function') renderTasksList();
+  setTtState('Синхронизировано: заданий ' + Object.keys(tasks).length
+    + (Object.keys(objs).length ? ', подзаданий ' + Object.keys(objs).length : '')
+    + (r.level != null ? ', уровень ' + r.level : ''), 'ok');
 }
 
 async function checkAutoUpdates() {
@@ -1772,7 +1820,9 @@ function completedTasks() {
 }
 
 function isTaskDone(id) {
-  return !!completedTasks()[id];
+  if (!id) return false;
+  if (completedTasks()[id]) return true;
+  return !!(S.settings && S.settings.ttTasks && S.settings.ttTasks[id]);
 }
 
 function saveCompleted(patch) {
@@ -2605,6 +2655,19 @@ function bindUI() {
     S.settings.autoUpdate = e.target.checked;
     window.api.settingsSet({ autoUpdate: e.target.checked });
   };
+  if (el('setTtEnabled')) el('setTtEnabled').onchange = e => {
+    S.settings.ttEnabled = e.target.checked;
+    window.api.settingsSet({ ttEnabled: e.target.checked });
+    updateTtLevelUI();
+    if (e.target.checked) ttSync(true);
+    else setTtState('Синхронизация выключена', '');
+  };
+  if (el('setTtToken')) el('setTtToken').onchange = e => {
+    S.settings.ttToken = e.target.value.trim();
+    window.api.settingsSet({ ttToken: S.settings.ttToken });
+  };
+  if (el('btnTtSync')) el('btnTtSync').onclick = () => ttSync(true);
+  if (el('btnTtOpen')) el('btnTtOpen').onclick = () => window.api.openExternal('https://tarkovtracker.io/');
   el('setTrailMax').onchange = e => {
     const v = Math.max(5, Math.min(500, +e.target.value || 60));
     S.trailMax = v;

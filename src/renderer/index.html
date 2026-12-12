@@ -16,7 +16,7 @@
       <span class="logo" aria-hidden="true"></span>
       <div class="brand-text">
         <b>Tarkov Map Enhanced</b>
-        <span>by SuslikGT · <i id="appVersion">v1.0.0</i></span>
+        <span>by SuslikGT · <i id="appVersion">v1.0.0</i><i id="ttLevel" hidden></i></span>
       </div>
     </div>
 
@@ -162,6 +162,28 @@
         <span>Автоматически скачивать и устанавливать обновления</span>
         <input type="checkbox" id="setAutoUpdate">
       </label>
+
+      <div class="quality">
+        <div class="quality-title">Дополнительно (по желанию)</div>
+        <label class="field">
+          <span>Синхронизация с TarkovTracker</span>
+          <input type="checkbox" id="setTtEnabled">
+        </label>
+        <label class="field">
+          <span>Токен TarkovTracker</span>
+          <input type="password" id="setTtToken" placeholder="Токен из профиля tarkovtracker.io" autocomplete="off">
+        </label>
+        <div class="quality-actions">
+          <button class="btn small" id="btnTtSync">Проверить и синхронизировать</button>
+          <button class="btn ghost small" id="btnTtOpen">Открыть tarkovtracker.io</button>
+        </div>
+        <div class="quality-state" id="ttState"></div>
+        <div class="field-note">
+          По умолчанию выключено. Токен хранится только на этом компьютере.
+          Синхронизация отмечает выполненные задания и показывает уровень и опыт,
+          если они заполнены в профиле TarkovTracker.
+        </div>
+      </div>
       <label class="field">
         <span>Максимум точек тропы</span>
         <input type="number" id="setTrailMax" min="5" max="500" step="5">

@@ -262,6 +262,60 @@ ipcMain.handle('app:version', () => ({
   license: APP_INFO.license || 'MIT'
 }));
 
+// Дополнительно: прогресс из TarkovTracker (по желанию, нужен токен пользователя).
+ipcMain.handle('tt:sync', async (_e, token) => {
+  const t = String(token || '').trim();
+  if (!t) return { ok: false, error: 'Не указан токен TarkovTracker' };
+  try {
+    const data = await new Promise((resolve, reject) => {
+      const req = https.get('https://tarkovtracker.io/api/v2/progress', {
+        headers: {
+          Authorization: 'Bearer ' + t,
+          Accept: 'application/json',
+          'User-Agent': 'TarkovMapEnhanced'
+        },
+        timeout: 20000
+      }, r => {
+        if (r.statusCode === 401 || r.statusCode === 403) {
+          r.resume();
+          return reject(new Error('Токен не принят (' + r.statusCode + ')'));
+        }
+        if (r.statusCode !== 200) {
+          r.resume();
+          return reject(new Error('HTTP ' + r.statusCode));
+        }
+        let body = '';
+        r.setEncoding('utf8');
+        r.on('data', c => { body += c; });
+        r.on('end', () => {
+          try { resolve(JSON.parse(body)); } catch { reject(new Error('Ответ трекера не JSON')); }
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('Таймаут соединения с TarkovTracker')));
+      req.on('error', reject);
+    });
+
+    const tasksSrc = data.tasksProgress || data.tasks || (data.progress && data.progress.tasks) || [];
+    const objsSrc = data.taskObjectivesProgress || data.objectives || (data.progress && data.progress.objectives) || [];
+    const bool = v => v === true || v === 1 || v === 'true';
+    const tasks = (Array.isArray(tasksSrc) ? tasksSrc : []).map(x => ({
+      id: x && (x.id || x.taskId),
+      complete: bool(x && (x.complete != null ? x.complete : x.completed != null ? x.completed : x.isComplete))
+    })).filter(x => x.id);
+    const objectives = (Array.isArray(objsSrc) ? objsSrc : []).map(x => ({
+      id: x && (x.id || x.objectiveId),
+      complete: bool(x && (x.complete != null ? x.complete : x.completed))
+    })).filter(x => x.id);
+    const level = data.playerLevel != null ? data.playerLevel
+      : (data.level != null ? data.level : (data.profile && data.profile.level != null ? data.profile.level : null));
+    const xp = data.xp != null ? data.xp
+      : (data.playerXP != null ? data.playerXP : (data.profile && data.profile.xp != null ? data.profile.xp : null));
+    return { ok: true, tasks, objectives, level, xp, keys: Object.keys(data).slice(0, 15) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 ipcMain.handle('app:checkUpdate', async () => {
   const OWNER = 'SuslikGT';
   const REPO = 'tarkov-map-enhanced';
@@ -547,7 +601,7 @@ function scheduleAutoUpdate() {
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));
 
 ipcMain.handle('shell:openExternal', (_e, url) => {
-  const allowed = /^https:\/\/(github\.com|objects\.githubusercontent\.com|escapefromtarkov\.fandom\.com)\//;
+  const allowed = /^https:\/\/(github\.com|objects\.githubusercontent\.com|escapefromtarkov\.fandom\.com|tarkovtracker\.io)\//;
   if (!allowed.test(String(url || ''))) return false;
   shell.openExternal(String(url));
   return true;

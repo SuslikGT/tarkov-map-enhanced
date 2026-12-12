@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('api', {
   appVersion: () => ipcRenderer.invoke('app:version'),
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
   checkUpdatesAuto: () => ipcRenderer.invoke('app:checkUpdatesAuto'),
+  ttSync: (token) => ipcRenderer.invoke('tt:sync', token),
   downloadUpdate: (url) => ipcRenderer.invoke('app:downloadUpdate', url),
   installUpdate: (file) => ipcRenderer.invoke('app:installUpdate', file),
   onAutoUpdate: (cb) => {
