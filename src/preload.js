@@ -51,6 +51,12 @@ contextBridge.exposeInMainWorld('api', {
   scannerScan: () => ipcRenderer.invoke('scanner:scan'),
   scannerClear: () => ipcRenderer.invoke('scanner:clear'),
   scannerStatus: () => ipcRenderer.invoke('scanner:status'),
+  diagReport: () => ipcRenderer.invoke('diag:report'),
+  diagSave: () => ipcRenderer.invoke('diag:save'),
+  diagCopy: () => ipcRenderer.invoke('diag:copy'),
+  diagOpenIssue: () => ipcRenderer.invoke('diag:open-issue'),
+  diagRecord: (name, data) => ipcRenderer.invoke('diag:record', name, data),
+  diagCount: (name) => ipcRenderer.invoke('diag:count', name),
   downloadUpdate: (url) => ipcRenderer.invoke('app:downloadUpdate', url),
   installUpdate: (file) => ipcRenderer.invoke('app:installUpdate', file),
   onAutoUpdate: (cb) => {

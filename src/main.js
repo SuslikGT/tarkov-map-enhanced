@@ -13,6 +13,7 @@ const watcher = require('./screenshot-watcher');
 const stand = require('./stand');
 stand.register();
 const scanner = require('./scanner');
+const telemetry = require('./telemetry');
 
 let win = null;
 
@@ -127,7 +128,8 @@ function clampUiScale(v) {
 
 app.whenReady().then(() => {
   createWindow();
-  scanner.init(settings, win);
+  telemetry.init(settings);
+  scanner.init(settings, win, telemetry);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

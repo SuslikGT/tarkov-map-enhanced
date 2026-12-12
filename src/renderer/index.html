@@ -235,6 +235,24 @@
         </div>
       </div>
 
+              <div class="quality">
+        <div class="quality-title">Диагностика (по желанию)</div>
+        <label class="field">
+          <span>Собирать обезличенный отчёт о работе и ошибках</span>
+          <input type="checkbox" id="setDiagEnabled">
+        </label>
+        <div class="quality-actions">
+          <button class="btn small" id="btnDiagSave">Сохранить отчёт</button>
+          <button class="btn ghost small" id="btnDiagCopy">Скопировать</button>
+          <button class="btn ghost small" id="btnDiagSend">Отправить на GitHub</button>
+        </div>
+        <div class="quality-state" id="diagState"></div>
+        <div class="field-note">
+          По умолчанию выключено. В отчёт попадают версия программы, система, флаги настроек,
+          счётчики и ошибки. Без скриншотов, токенов и личных путей.
+        </div>
+      </div>
+
         <div class="quality-title">Качество карт</div>
         <label class="quality-opt">
           <input type="radio" name="mapQuality" value="compact">

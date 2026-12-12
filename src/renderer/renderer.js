@@ -245,6 +245,17 @@ async function boot() {
   });
   updateQualityState();
   startAutoUpdateCheck();
+  window.addEventListener('error', e => {
+    if (S.settings && S.settings.diagEnabled) {
+      window.api.diagRecord('renderer', { message: e.message, stack: e.error && e.error.stack });
+    }
+  });
+  window.addEventListener('unhandledrejection', e => {
+    if (S.settings && S.settings.diagEnabled) {
+      const r = e.reason || {};
+      window.api.diagRecord('renderer-promise', { message: String(r.message || r), stack: r.stack });
+    }
+  });
   window.api.scannerSetEnabled(!!S.settings.scannerEnabled);
   updateScannerStateFromSettings();
   setTimeout(() => ttSync(false), 5000);
@@ -269,6 +280,7 @@ function applySettings(s) {
   if (el('setScannerEnabled')) el('setScannerEnabled').checked = !!s.scannerEnabled;
   if (el('setScannerPriceMode')) el('setScannerPriceMode').value = s.scannerPriceMode === 'pve' ? 'pve' : 'pvp';
   if (el('setScannerHover')) el('setScannerHover').checked = s.scannerHover !== false;
+  if (el('setDiagEnabled')) el('setDiagEnabled').checked = !!s.diagEnabled;
   if (el('setTtToken')) el('setTtToken').value = s.ttToken || '';
   updateTtLevelUI();
   el('setTrailMax').value = s.trailMax || 60;
@@ -449,6 +461,13 @@ function updateScannerStateFromSettings() {
   if (!el('scannerState')) return;
   if (S.settings && S.settings.scannerEnabled) setScannerState('Сканер включён: F8 — оверлей, F9 — сброс', 'ok');
   else setScannerState('Сканер выключен', '');
+}
+
+function setDiagState(text, cls) {
+  const node = el('diagState');
+  if (!node) return;
+  node.textContent = text || '';
+  node.className = 'quality-state' + (cls ? ' ' + cls : '');
 }
 
 function setScannerState(text, cls) {
@@ -2701,6 +2720,26 @@ function bindUI() {
     window.api.settingsSet({ scannerPriceMode: S.settings.scannerPriceMode });
   };
   if (el('btnScannerTest')) el('btnScannerTest').onclick = scannerTest;
+
+  if (el('setDiagEnabled')) el('setDiagEnabled').onchange = e => {
+    S.settings.diagEnabled = e.target.checked;
+    window.api.settingsSet({ diagEnabled: e.target.checked });
+    setDiagState(e.target.checked ? 'Диагностика включена' : 'Диагностика выключена', e.target.checked ? 'ok' : '');
+  };
+  if (el('btnDiagSave')) el('btnDiagSave').onclick = async () => {
+    const res = await window.api.diagSave();
+    if (!res || !res.ok) { setDiagState('Не удалось сохранить отчёт', 'err'); return; }
+    setDiagState('Отчёт сохранён: ' + res.file, 'ok');
+    window.api.openPath(res.file);
+  };
+  if (el('btnDiagCopy')) el('btnDiagCopy').onclick = async () => {
+    await window.api.diagCopy();
+    setDiagState('Отчёт скопирован в буфер обмена', 'ok');
+  };
+  if (el('btnDiagSend')) el('btnDiagSend').onclick = async () => {
+    await window.api.diagOpenIssue();
+    setDiagState('Отчёт скопирован. Вставьте его на странице GitHub (Ctrl+V).', 'ok');
+  };
   if (el('setTtEnabled')) el('setTtEnabled').onchange = e => {
     S.settings.ttEnabled = e.target.checked;
     window.api.settingsSet({ ttEnabled: e.target.checked });

@@ -11,6 +11,7 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 
 let settingsRef = null;
+let telemetryRef = null;
 let mainWindow = null;
 let overlay = null;
 let overlayReady = false;
@@ -458,6 +459,7 @@ function scanStatus() {
 }
 
 async function scan(opts) {
+  const startedAt = Date.now();
   const silent = !!(opts && opts.silent);
   if (!enabled) return { ok: false, error: 'Сканер выключен' };
   if (!overlayOn) return { ok: false, error: 'Оверлей выключен (F8)' };
@@ -505,6 +507,7 @@ async function scan(opts) {
     const now = Date.now();
     if (price != null) accumulate(price, cur.x, cur.y);
     lastMatch = { name: item.name, short: item.short, price, at: now, size: item.sz, weight: item.w };
+    if (telemetryRef) { telemetryRef.count("scan"); telemetryRef.metric("scanMs", Date.now() - startedAt); }
     showOverlay({
       state: 'item',
       name: item.name,
@@ -612,8 +615,9 @@ function setEnabled(value) {
   return { enabled, overlayOn };
 }
 
-function init(settings, win) {
+function init(settings, win, telemetry) {
   settingsRef = settings;
+  telemetryRef = telemetry || null;
   mainWindow = win || null;
   ipcMain.handle('scanner:set-enabled', (_e, value) => setEnabled(value));
   ipcMain.handle('scanner:toggle', () => toggleOverlay());
