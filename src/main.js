@@ -15,6 +15,20 @@ stand.register();
 
 let win = null;
 
+// Установленная (NSIS) копия: рядом с exe лежит деинсталлятор.
+const IS_INSTALLED = fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall Tarkov Map Enhanced.exe'));
+
+// Выбор файла обновления: установленной версии — установщик, портативной — архив.
+function pickUpdateAsset(assets) {
+  const list = assets || [];
+  const installer = list.find(a => /-x64\.exe$/i.test(a.name))
+    || list.find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name));
+  const zip = list.find(a => /portable.*\.zip$/i.test(a.name))
+    || list.find(a => /\.zip$/i.test(a.name));
+  const anyExe = list.find(a => /\.exe$/i.test(a.name));
+  return IS_INSTALLED ? (installer || anyExe || zip) : (zip || anyExe || installer);
+}
+
 // Ищем папку со скриншотами Tarkov. Сохранённый путь мог испортиться
 // (перекодировка кириллицы, переезд OneDrive), поэтому проверяем кандидатов.
 function findScreenshotsDir() {
@@ -272,11 +286,7 @@ ipcMain.handle('app:checkUpdate', async () => {
 
     const latest = String(data.tag_name || '').replace(/^v/, '');
     const newer = compareVersions(latest, current) > 0;
-    const pickAsset = (assets) => (assets || []).find(a => /portable.*\.zip$/i.test(a.name))
-      || (assets || []).find(a => /\.zip$/i.test(a.name))
-      || (assets || []).find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
-      || (assets || []).find(a => /\.exe$/i.test(a.name));
-    const asset = pickAsset(data.assets);
+    const asset = pickUpdateAsset(data.assets);
 
     return {
       ok: true,
@@ -301,13 +311,7 @@ ipcMain.handle('app:checkUpdatesAuto', async () => {
     const info = countNewer(releases, current);
     const rel = info.release;
     // установщик предпочтительнее portable
-    const asset = rel && (() => {
-      const assets = rel.assets || [];
-      return assets.find(a => /portable.*\.zip$/i.test(a.name))
-        || assets.find(a => /\.zip$/i.test(a.name))
-        || assets.find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
-        || assets.find(a => /\.exe$/i.test(a.name));
-    })();
+    const asset = rel ? pickUpdateAsset(rel.assets) : null;
     return {
       ok: true,
       current,
@@ -370,8 +374,6 @@ ipcMain.handle('app:downloadUpdate', async (_e, url) => {
 ipcMain.handle('app:installUpdate', async (_e, file) => {
   if (!file || !fs.existsSync(file)) return { ok: false, error: 'Файл не найден' };
   try {
-    // Портативный архив нельзя «установить» — открываем папку с ним.
-    // Неподписанный exe установщика Windows блокирует, поэтому exe не запускаем.
     if (/\.zip$/i.test(file)) {
       shell.showItemInFolder(file);
       return {
@@ -379,6 +381,12 @@ ipcMain.handle('app:installUpdate', async (_e, file) => {
         kind: 'zip',
         message: 'Архив скачан. Разблокируйте его (Свойства → Разблокировать), распакуйте и запустите Tarkov Map Enhanced.exe'
       };
+    }
+    if (/\.exe$/i.test(file) && IS_INSTALLED) {
+      const { spawn } = require('child_process');
+      spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
+      setTimeout(() => app.quit(), 800);
+      return { ok: true, kind: 'installer', message: 'Запущен установщик обновления' };
     }
     shell.showItemInFolder(file);
     return { ok: true, kind: 'file', message: 'Файл скачан в папку загрузок' };
