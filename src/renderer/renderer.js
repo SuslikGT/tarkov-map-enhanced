@@ -371,16 +371,13 @@ function showUpdateBanner(info) {
         const res = await window.api.downloadUpdate(info.downloadUrl);
         if (res && res.ok) {
           setText('Версия ' + info.latest + ' скачана');
-          const isZip = /\.zip$/i.test(res.file);
-          download.textContent = isZip ? 'Показать в папке' : 'Установить';
+          download.textContent = 'Установить';
           download.disabled = false;
           download.onclick = async () => {
             const r = await window.api.installUpdate(res.file);
             if (r && r.message) setText(r.message);
           };
-          if (isZip) {
-            setText('Версия ' + info.latest + ' скачана. Разблокируйте архив (Свойства → Разблокировать), распакуйте и запустите exe');
-          }
+          setText('Версия ' + info.latest + ' скачана. Нажмите «Установить» — программа обновится и перезапустится.');
         } else {
           setText('Не удалось скачать: ' + ((res && res.error) || 'ошибка'));
           download.textContent = 'Повторить';

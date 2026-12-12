@@ -28,7 +28,8 @@ function pickUpdateAsset(assets) {
   const zip = list.find(a => /portable.*\.zip$/i.test(a.name))
     || list.find(a => /\.zip$/i.test(a.name));
   const anyExe = list.find(a => /\.exe$/i.test(a.name));
-  return IS_INSTALLED ? (installer || anyExe || zip) : (zip || anyExe || installer);
+  // обновления ставим из архива: тихая подмена app.asar, без установщика
+  return zip || anyExe || installer;
 }
 
 // Ищем папку со скриншотами Tarkov. Сохранённый путь мог испортиться
@@ -434,12 +435,11 @@ ipcMain.handle('app:installUpdate', async (_e, file) => {
   if (!file || !fs.existsSync(file)) return { ok: false, error: 'Файл не найден' };
   try {
     if (/\.zip$/i.test(file)) {
-      shell.showItemInFolder(file);
-      return {
-        ok: true,
-        kind: 'zip',
-        message: 'Архив скачан. Разблокируйте его (Свойства → Разблокировать), распакуйте и запустите Tarkov Map Enhanced.exe'
-      };
+      const asar = extractFromZip(file, 'resources/app.asar');
+      if (!asar || asar.length < 20 * 1024 * 1024) return { ok: false, error: 'В архиве нет resources/app.asar' };
+      if (win && !win.isDestroyed()) win.webContents.send('update:auto', { version: 'manual' });
+      scheduleAsarInstall(asar, 'manual-' + Date.now());
+      return { ok: true, kind: 'zip', message: 'Обновление установится после закрытия программы' };
     }
     if (/\.exe$/i.test(file) && IS_INSTALLED) {
       // Установщик нельзя запускать, пока работает приложение: NSIS решит,
@@ -502,6 +502,34 @@ function downloadToFile(url, file) {
 // ---------- автообновление: достаём app.asar из ZIP ----------
 const zlib = require('zlib');
 
+function scheduleAsarInstall(asarBuffer, label) {
+  const dir = path.join(app.getPath('userData'), 'updates');
+  fs.mkdirSync(dir, { recursive: true });
+  const asarNew = path.join(dir, 'app-' + String(label).replace(/[^\w.-]/g, '_') + '.asar');
+  fs.writeFileSync(asarNew, asarBuffer);
+  const dest = path.join(path.dirname(process.execPath), 'resources', 'app.asar');
+  const log = path.join(dir, 'selfupdate.log');
+  const q = s => "'" + String(s).replace(/'/g, "''") + "'";
+  const ps = path.join(app.getPath('temp'), 'tme-selfupdate.ps1');
+  const bat = path.join(app.getPath('temp'), 'tme-selfupdate.cmd');
+  fs.writeFileSync(ps, [
+    '$ErrorActionPreference = "SilentlyContinue"',
+    'Wait-Process -Id ' + process.pid,
+    'Start-Sleep -Milliseconds 900',
+    '$ok = $false',
+    'for ($i = 0; $i -lt 90; $i++) {',
+    '  try { Copy-Item -LiteralPath ' + q(asarNew) + ' -Destination ' + q(dest) + ' -Force -ErrorAction Stop; $ok = $true; break }',
+    '  catch { Start-Sleep -Seconds 1 }',
+    '}',
+    'Add-Content -LiteralPath ' + q(log) + ' -Value ((Get-Date).ToString("s") + " updated=" + $ok)',
+    'Start-Process -FilePath ' + q(process.execPath)
+  ].join('\r\n'), 'utf8');
+  fs.writeFileSync(bat, 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + ps + '"', 'utf8');
+  const { spawn } = require('child_process');
+  spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  setTimeout(() => app.quit(), 400);
+}
+
 function extractFromZip(zipPath, suffix) {
   const fd = fs.openSync(zipPath, 'r');
   try {
@@ -563,37 +591,10 @@ async function autoUpdateTick() {
 
   const asar = extractFromZip(zipFile, 'resources/app.asar');
   if (!asar || asar.length < 20 * 1024 * 1024) throw new Error('app.asar в архиве слишком мал');
-  const asarNew = path.join(dir, 'app-' + latest + '.asar');
-  fs.writeFileSync(asarNew, asar);
-
   if (win && !win.isDestroyed()) win.webContents.send('update:auto', { version: latest });
-  await new Promise(r => setTimeout(r, 4000));
+  await new Promise(r => setTimeout(r, 1000));
+  scheduleAsarInstall(asar, latest);
 
-  // Подменяем app.asar после выхода программы и запускаем её снова.
-  // Ждём именно завершения нашего процесса: фиксированная пауза не гарантирует,
-  // что Windows отпустит файл, а антивирус может держать его ещё несколько секунд.
-  const appDir = path.dirname(process.execPath);
-  const dest = path.join(appDir, 'resources', 'app.asar');
-  const log = path.join(dir, 'selfupdate.log');
-  const q = s => "'" + String(s).replace(/'/g, "''") + "'";
-  const ps = path.join(app.getPath('temp'), 'tme-selfupdate.ps1');
-  const bat = path.join(app.getPath('temp'), 'tme-selfupdate.cmd');
-  fs.writeFileSync(ps, [
-    '$ErrorActionPreference = "SilentlyContinue"',
-    'Wait-Process -Id ' + process.pid,
-    'Start-Sleep -Milliseconds 900',
-    '$ok = $false',
-    'for ($i = 0; $i -lt 90; $i++) {',
-    '  try { Copy-Item -LiteralPath ' + q(asarNew) + ' -Destination ' + q(dest) + ' -Force -ErrorAction Stop; $ok = $true; break }',
-    '  catch { Start-Sleep -Seconds 1 }',
-    '}',
-    'Add-Content -LiteralPath ' + q(log) + ' -Value ((Get-Date).ToString("s") + " updated=" + $ok)',
-    'Start-Process -FilePath ' + q(process.execPath)
-  ].join('\r\n'), 'utf8');
-  fs.writeFileSync(bat, 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + ps + '"', 'utf8');
-  const { spawn } = require('child_process');
-  spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  app.quit();
 }
 
 function scheduleAutoUpdate() {

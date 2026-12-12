@@ -1,7 +1,7 @@
 {
   "name": "tarkov-map-enhanced",
   "productName": "Tarkov Map Enhanced",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "Tarkov Map Enhanced by SuslikGT — живая карта Escape from Tarkov",
   "main": "src/main.js",
   "author": {
@@ -81,7 +81,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Tarkov Map Enhanced",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "include": "installer.nsh"
     },
     "portable": {
       "artifactName": "TarkovMapEnhanced-${version}-portable.${ext}"
