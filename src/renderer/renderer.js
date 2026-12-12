@@ -11,6 +11,7 @@ const S = {
   hidden: new Set(),
   lastPoint: null,
   view: { x: 0, y: 0, scale: 1 },
+  rot: 0,               // поворот карты: 0..3 по 90°
   follow: true,
   settings: null,
   trailMax: 60,
@@ -262,6 +263,9 @@ function applySettings(s) {
   if (el('setAutoUpdate')) el('setAutoUpdate').checked = s.autoUpdate !== false;
   el('setTrailMax').value = s.trailMax || 60;
   if (el('setLooseAll')) el('setLooseAll').checked = !!s.enabledCats?.looseLoot;
+
+  S.rot = (((+s.mapRotation || 0) % 4) + 4) % 4;
+  updateRotUI();
 
   const q = s.mapQuality === 'lazy' || s.mapQuality === 'full' ? s.mapQuality : 'compact';
   document.querySelectorAll('input[name="mapQuality"]').forEach(r => { r.checked = r.value === q; });
@@ -612,9 +616,13 @@ async function selectMap(id, opts) {
 // этажи = группы внутри одного SVG, как на tarkov.dev
 function buildFloorZones(map) {
   const out = {};
+  const heights = {};
   const main = map.svgLayer || 'Ground_Level';
   for (const e of (map.layersExtents || [])) {
     if (!e.layer || e.layer === main) continue;
+    if (e.height && e.height.length === 2) {
+      (heights[e.layer] || (heights[e.layer] = [])).push([+e.height[0], +e.height[1]]);
+    }
     const zones = (e.zones || []).map(z => ({
       minx: Math.min(z.a[0], z.b[0]), maxx: Math.max(z.a[0], z.b[0]),
       minz: Math.min(z.a[1], z.b[1]), maxz: Math.max(z.a[1], z.b[1])
@@ -623,6 +631,7 @@ function buildFloorZones(map) {
     (out[e.layer] || (out[e.layer] = [])).push({ height: e.height, zones });
   }
   S.floorZones = out;
+  S.floorHeights = heights;
 }
 
 // на каком слое лежит точка: по высоте + горизонтальной зоне
@@ -650,6 +659,22 @@ function layersAt(x, z) {
     }
   }
   return out;
+}
+
+// Слой точки: сначала точная зона этажа, затем ближайший диапазон высот.
+// Возвращает null, если точка не относится ни к одному верхнему этажу.
+function layerForPoint(x, y, z) {
+  const exact = layerOf(x, y, z);
+  if (exact) return exact;
+  if (y == null || !S.floorHeights) return null;
+  let best = null, bestD = Infinity;
+  for (const layer in S.floorHeights) {
+    for (const h of S.floorHeights[layer]) {
+      const d = y < h[0] ? h[0] - y : y > h[1] ? y - h[1] : 0;
+      if (d < bestD) { bestD = d; best = layer; }
+    }
+  }
+  return best && bestD <= 1.5 ? best : null;
 }
 
 function buildFloorPicker(map) {
@@ -872,26 +897,72 @@ function fitView() {
   if (!PROJ) return;
   const { w, h } = viewportSize();
   const pad = 40;
-  const s = Math.min((w - pad * 2) / PROJ.W, (h - pad * 2) / PROJ.H);
+  const swap = ((S.rot || 0) % 2) === 1;
+  const mw = swap ? PROJ.H : PROJ.W;
+  const mh = swap ? PROJ.W : PROJ.H;
+  const s = Math.min((w - pad * 2) / mw, (h - pad * 2) / mh);
   S.view.scale = s;
-  S.view.x = (w - PROJ.W * s) / 2;
-  S.view.y = (h - PROJ.H * s) / 2;
+  S.view.x = w / 2;
+  S.view.y = h / 2;
   applyView();
 }
 
 function applyView() {
-  el('world').style.transform =
-    `translate(${S.view.x}px, ${S.view.y}px) scale(${S.view.scale})`;
+  const world = el('world');
+  if (!world) return;
+  const s = S.view.scale;
+  if (PROJ) {
+    const ang = (S.rot || 0) * 90;
+    world.style.transform =
+      `translate(${S.view.x}px, ${S.view.y}px) scale(${s}) rotate(${ang}deg) translate(${-PROJ.W / 2}px, ${-PROJ.H / 2}px)`;
+  } else {
+    world.style.transform = `translate(${S.view.x}px, ${S.view.y}px) scale(${s})`;
+  }
   // метки живут в экранных координатах — перерисовываем их под новый масштаб
   renderCanvas();
 }
 
+function rotPoint(ux, uy) {
+  const ang = (S.rot || 0) * Math.PI / 2;
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  const dx = ux * PROJ.W - PROJ.W / 2;
+  const dy = uy * PROJ.H - PROJ.H / 2;
+  return [dx * c - dy * sn, dx * sn + dy * c];
+}
+
 function centerOn(uvx, uvy) {
   const { w, h } = viewportSize();
-  const px = uvx * PROJ.W, py = uvy * PROJ.H;
-  S.view.x = w / 2 - px * S.view.scale;
-  S.view.y = h / 2 - py * S.view.scale;
+  const [rx, ry] = rotPoint(uvx, uvy);
+  S.view.x = w / 2 - rx * S.view.scale;
+  S.view.y = h / 2 - ry * S.view.scale;
   applyView();
+}
+
+function updateRotUI() {
+  const b = el('zRot');
+  if (!b) return;
+  const deg = ((S.rot || 0) % 4) * 90;
+  b.textContent = '⟳' + (deg ? ' ' + deg + '°' : '');
+  b.title = 'Повернуть карту на 90° (сейчас ' + deg + '°) · R';
+  b.setAttribute('aria-pressed', S.rot ? 'true' : 'false');
+}
+
+function rotateBy(step) {
+  if (!PROJ) return;
+  const { w, h } = viewportSize();
+  // точка мира под центром экрана до поворота
+  const ang = (S.rot || 0) * Math.PI / 2;
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  const sx = (w / 2 - S.view.x) / S.view.scale;
+  const sy = (h / 2 - S.view.y) / S.view.scale;
+  const dx = sx * c + sy * sn;
+  const dy = -sx * sn + sy * c;
+  const u = (dx + PROJ.W / 2) / PROJ.W;
+  const v = (dy + PROJ.H / 2) / PROJ.H;
+  S.rot = (((S.rot || 0) + (step || 1)) % 4 + 4) % 4;
+  updateRotUI();
+  window.api.settingsSet({ mapRotation: S.rot });
+  centerOn(u, v);
 }
 
 function zoomBy(factor, cx, cy) {
@@ -1070,9 +1141,12 @@ function resizeOverlay() {
 // камера: игровые координаты -> пиксели экрана
 function camera() {
   const s = S.view.scale, ox = S.view.x, oy = S.view.y, W = PROJ.W, H = PROJ.H;
+  const ang = (S.rot || 0) * Math.PI / 2;
+  const c = Math.cos(ang), sn = Math.sin(ang);
   return (x, z) => {
     const [u, v] = PROJ.toUV(x, z);
-    return [ox + u * W * s, oy + v * H * s];
+    const dx = u * W - W / 2, dy = v * H - H / 2;
+    return [ox + s * (dx * c - dy * sn), oy + s * (dx * sn + dy * c)];
   };
 }
 
@@ -1144,7 +1218,7 @@ function renderCanvas() {
       if (!here.size) return activeLayer === baseLayer;
       return here.has(activeLayer);
     }
-    const l = layerOf(x, y, z) || baseLayer;
+    const l = layerForPoint(x, y, z) || baseLayer;
     return l === activeLayer;
   };
 
@@ -1340,6 +1414,7 @@ function renderCanvas() {
   // стационарное оружие
   if (L.guns) {
     for (const g of map.stationaryWeapons) {
+      if (!onFloor(g.x, g.z, g.y)) continue;
       const [x, y] = cam(g.x, g.z);
       if (!visible(x, y)) continue;
       drawIcon(ctx, 'stationarygun.png', x, y, smallPx);
@@ -1350,6 +1425,7 @@ function renderCanvas() {
   // остановки БТР
   if (L.btr) {
     for (const b of map.btrStops) {
+      if (!onFloor(b.x, b.z, b.y)) continue;
       const [x, y] = cam(b.x, b.z);
       if (!visible(x, y)) continue;
       drawIcon(ctx, 'btr_stop.png', x, y, smallPx);
@@ -1384,6 +1460,7 @@ function renderCanvas() {
       ? map.looseLoot.filter((c) => (c.items || []).includes(S.itemFocus.id))
       : map.containers.filter((c) => c.t === S.itemFocus.id);
     for (const pt of fpts) {
+      if (!onFloor(pt.x, pt.z, pt.y)) continue;
       const [px, py] = cam(pt.x, pt.z);
       if (!visible(px, py)) continue;
       const icon = itemIconFor(S.itemFocus.id);
@@ -2411,6 +2488,7 @@ function bindUI() {
   el('zIn').onclick = () => zoomBy(1.35);
   el('zOut').onclick = () => zoomBy(1 / 1.35);
   el('zFit').onclick = () => { fitView(); };
+  if (el('zRot')) el('zRot').onclick = () => rotateBy(1);
   el('zFollow').onclick = () => {
     S.follow = !S.follow;
     el('zFollow').setAttribute('aria-pressed', String(S.follow));
@@ -2607,6 +2685,17 @@ function bindUI() {
   }, { passive: false });
 
   window.addEventListener('resize', () => { applyView(); draw(); });
+
+  // поворот карты: R — по часовой, Shift+R — против
+  window.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') {
+      rotateBy(e.shiftKey ? -1 : 1);
+      e.preventDefault();
+    }
+  });
 }
 
 async function pickFolder() {
@@ -2743,22 +2832,23 @@ function itemPointsOnMap(itemId, kind) {
 function fitPoints(pts) {
   if (!pts.length || !PROJ) return;
   const { w, h } = viewportSize();
-  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const pt of pts) {
     const [u, v] = PROJ.toUV(pt.x, pt.z);
-    if (u < minU) minU = u;
-    if (u > maxU) maxU = u;
-    if (v < minV) minV = v;
-    if (v > maxV) maxV = v;
+    const [rx, ry] = rotPoint(u, v);
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (ry < minY) minY = ry;
+    if (ry > maxY) maxY = ry;
   }
   const pad = 120;
-  const spanU = Math.max(0.03, maxU - minU);
-  const spanV = Math.max(0.03, maxV - minV);
-  const scale = Math.min((w - pad * 2) / (spanU * PROJ.W), (h - pad * 2) / (spanV * PROJ.H));
+  const spanX = Math.max(30, maxX - minX);
+  const spanY = Math.max(30, maxY - minY);
+  const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
   S.view.scale = Math.max(0.05, Math.min(16, scale));
-  const cu = (minU + maxU) / 2, cv = (minV + maxV) / 2;
-  S.view.x = w / 2 - cu * PROJ.W * S.view.scale;
-  S.view.y = h / 2 - cv * PROJ.H * S.view.scale;
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  S.view.x = w / 2 - cx * S.view.scale;
+  S.view.y = h / 2 - cy * S.view.scale;
   applyView();
 }
 
