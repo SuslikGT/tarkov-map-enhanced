@@ -46,6 +46,10 @@ contextBridge.exposeInMainWorld('api', {
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
   checkUpdatesAuto: () => ipcRenderer.invoke('app:checkUpdatesAuto'),
   ttSync: (token) => ipcRenderer.invoke('tt:sync', token),
+  scannerSetEnabled: (v) => ipcRenderer.invoke('scanner:set-enabled', v),
+  scannerScan: () => ipcRenderer.invoke('scanner:scan'),
+  scannerClear: () => ipcRenderer.invoke('scanner:clear'),
+  scannerStatus: () => ipcRenderer.invoke('scanner:status'),
   downloadUpdate: (url) => ipcRenderer.invoke('app:downloadUpdate', url),
   installUpdate: (file) => ipcRenderer.invoke('app:installUpdate', file),
   onAutoUpdate: (cb) => {

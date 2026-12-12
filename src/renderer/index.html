@@ -208,6 +208,29 @@
       </div>
 
       <div class="quality">
+              <div class="quality">
+        <div class="quality-title">Сканер цен (по желанию)</div>
+        <label class="field">
+          <span>Включить сканер: F8 — цена под курсором, F9 — сбросить сумму</span>
+          <input type="checkbox" id="setScannerEnabled">
+        </label>
+        <label class="field">
+          <span>Цены для сканера</span>
+          <select id="setScannerPriceMode">
+            <option value="pvp">PVP (барахолка)</option>
+            <option value="pve">PVE</option>
+          </select>
+        </label>
+        <div class="quality-actions">
+          <button class="btn small" id="btnScannerTest">Проверить сканер</button>
+        </div>
+        <div class="quality-state" id="scannerState"></div>
+        <div class="field-note">
+          Сканер снимает область экрана у курсора и распознаёт название предмета.
+          Нужен оконный или безрамочный режим игры. Память игры не читается.
+        </div>
+      </div>
+
         <div class="quality-title">Качество карт</div>
         <label class="quality-opt">
           <input type="radio" name="mapQuality" value="compact">

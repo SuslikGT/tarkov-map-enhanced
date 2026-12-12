@@ -245,6 +245,8 @@ async function boot() {
   });
   updateQualityState();
   startAutoUpdateCheck();
+  window.api.scannerSetEnabled(!!S.settings.scannerEnabled);
+  updateScannerStateFromSettings();
   setTimeout(() => ttSync(false), 5000);
   setInterval(() => ttSync(false), 15 * 60 * 1000);
 
@@ -264,6 +266,8 @@ function applySettings(s) {
   el('setWatchOnStart').checked = !!s.watchOnStart;
   if (el('setAutoUpdate')) el('setAutoUpdate').checked = s.autoUpdate !== false;
   if (el('setTtEnabled')) el('setTtEnabled').checked = !!s.ttEnabled;
+  if (el('setScannerEnabled')) el('setScannerEnabled').checked = !!s.scannerEnabled;
+  if (el('setScannerPriceMode')) el('setScannerPriceMode').value = s.scannerPriceMode === 'pve' ? 'pve' : 'pvp';
   if (el('setTtToken')) el('setTtToken').value = s.ttToken || '';
   updateTtLevelUI();
   el('setTrailMax').value = s.trailMax || 60;
@@ -438,6 +442,27 @@ async function ttSync(manual) {
   setTtState('Синхронизировано: заданий ' + Object.keys(tasks).length
     + (Object.keys(objs).length ? ', подзаданий ' + Object.keys(objs).length : '')
     + (r.level != null ? ', уровень ' + r.level : ''), 'ok');
+}
+
+function updateScannerStateFromSettings() {
+  if (!el('scannerState')) return;
+  if (S.settings && S.settings.scannerEnabled) setScannerState('Сканер включён: F8 — цена, F9 — сброс', 'ok');
+  else setScannerState('Сканер выключен', '');
+}
+
+function setScannerState(text, cls) {
+  const node = el('scannerState');
+  if (!node) return;
+  node.textContent = text || '';
+  node.className = 'quality-state' + (cls ? ' ' + cls : '');
+}
+
+async function scannerTest() {
+  setScannerState('Сканирую область у курсора…', 'work');
+  const r = await window.api.scannerScan();
+  if (!r || !r.ok) { setScannerState('Ошибка: ' + ((r && r.error) || 'нет связи'), 'err'); return; }
+  if (!r.matched) { setScannerState('Предмет не распознан. Наведите курсор на предмет в игре.', 'err'); return; }
+  setScannerState('Распознано: ' + r.name + (r.price != null ? ' · ' + Number(r.price).toLocaleString('ru-RU') + ' ₽' : '') + '. F9 — сбросить сумму.', 'ok');
 }
 
 async function checkAutoUpdates() {
@@ -2655,6 +2680,17 @@ function bindUI() {
     S.settings.autoUpdate = e.target.checked;
     window.api.settingsSet({ autoUpdate: e.target.checked });
   };
+  if (el('setScannerEnabled')) el('setScannerEnabled').onchange = async e => {
+    S.settings.scannerEnabled = e.target.checked;
+    window.api.settingsSet({ scannerEnabled: e.target.checked });
+    await window.api.scannerSetEnabled(e.target.checked);
+    setScannerState(e.target.checked ? 'Сканер включён: F8 — цена, F9 — сброс' : 'Сканер выключен', e.target.checked ? 'ok' : '');
+  };
+  if (el('setScannerPriceMode')) el('setScannerPriceMode').onchange = e => {
+    S.settings.scannerPriceMode = e.target.value === 'pve' ? 'pve' : 'pvp';
+    window.api.settingsSet({ scannerPriceMode: S.settings.scannerPriceMode });
+  };
+  if (el('btnScannerTest')) el('btnScannerTest').onclick = scannerTest;
   if (el('setTtEnabled')) el('setTtEnabled').onchange = e => {
     S.settings.ttEnabled = e.target.checked;
     window.api.settingsSet({ ttEnabled: e.target.checked });

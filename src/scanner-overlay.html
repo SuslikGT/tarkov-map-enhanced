@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  body { font-family: "Segoe UI", Inter, system-ui, sans-serif; }
+  .card {
+    box-sizing: border-box; margin: 8px; padding: 10px 12px;
+    background: rgba(12, 16, 20, 0.94); color: #e8f1fa;
+    border: 1px solid rgba(120, 200, 255, 0.28); border-radius: 10px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  }
+  .title { font-size: 13px; font-weight: 600; line-height: 1.25; }
+  .row { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 12px; color: #9fb4c8; }
+  .row b { color: #e8f1fa; font-size: 13px; }
+  .price { font-size: 20px; font-weight: 700; color: #ffcc44; margin-top: 4px; }
+  .muted { font-size: 12px; color: #9fb4c8; }
+  .err { color: #ff8a80; }
+  .hint { font-size: 11px; color: #6f8499; margin-top: 6px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="title" id="title">Сканер цен</div>
+    <div id="body"></div>
+    <div class="hint" id="hint">F8 — цена под курсором · F9 — сбросить сумму</div>
+  </div>
+<script>
+  const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('ru-RU') + ' ₽';
+  const title = document.getElementById('title');
+  const body = document.getElementById('body');
+  function render(p) {
+    if (!p || p.state === 'scan') {
+      title.textContent = 'Сканирую…';
+      body.innerHTML = '<div class="muted">Снимок экрана и распознавание</div>';
+      return;
+    }
+    if (p.state === 'none') {
+      title.textContent = 'Предмет не распознан';
+      body.innerHTML = '<div class="muted">Наведите курсор на предмет, чтобы появилось название</div>';
+      return;
+    }
+    if (p.state === 'error') {
+      title.textContent = 'Ошибка сканера';
+      body.innerHTML = '<div class="muted err"></div>';
+      body.querySelector('.err').textContent = p.message || 'неизвестно';
+      return;
+    }
+    if (p.state === 'cleared') {
+      title.textContent = 'Сумма сброшена';
+      body.innerHTML = '<div class="muted">F8 — добавить предмет</div>';
+      return;
+    }
+    title.textContent = p.short || p.name || 'Предмет';
+    body.innerHTML = '';
+    const price = document.createElement('div');
+    price.className = 'price';
+    price.textContent = fmt(p.price);
+    body.appendChild(price);
+    const meta = document.createElement('div');
+    meta.className = 'row';
+    meta.innerHTML = '<span>' + (p.name || '') + '</span><span>' + (p.size || '') + '</span>';
+    body.appendChild(meta);
+    if (p.count) {
+      const sum = document.createElement('div');
+      sum.className = 'row';
+      sum.innerHTML = '<span>Итого (' + p.count + ' шт.)</span><b>' + fmt(p.total) + '</b>';
+      body.appendChild(sum);
+    }
+  }
+  if (window.ov && window.ov.onShow) window.ov.onShow(render);
+</script>
+</body>
+</html>

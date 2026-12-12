@@ -1,7 +1,7 @@
 {
   "name": "tarkov-map-enhanced",
   "productName": "Tarkov Map Enhanced",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "Tarkov Map Enhanced by SuslikGT — живая карта Escape from Tarkov",
   "main": "src/main.js",
   "author": {
@@ -93,7 +93,17 @@
         "repo": "tarkov-map-enhanced",
         "releaseType": "release"
       }
+    ],
+    "asarUnpack": [
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/@tesseract.js-data/**"
     ]
   },
-  "fixVersion": 0
+  "fixVersion": 0,
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/rus": "^1.0.0",
+    "tesseract.js": "^7.0.0"
+  }
 }

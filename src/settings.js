@@ -6,6 +6,8 @@ const DEFAULTS = {
   screenshotsDir: '',
   watchOnStart: true,
   autoUpdate: true,
+  scannerEnabled: false,
+  scannerPriceMode: 'pvp',
   ttEnabled: false,
   ttToken: '',
   ttTasks: {},
