@@ -5,7 +5,7 @@
 // F8 — включить/выключить оверлей, F9 — сбросить сумму.
 // Память игры не читается, только пиксели экрана.
 
-const { app, BrowserWindow, screen, desktopCapturer, globalShortcut, ipcMain } = require('electron');
+const { app, BrowserWindow, screen, desktopCapturer, globalShortcut, ipcMain, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
@@ -44,9 +44,20 @@ const LANGS = [
 ];
 
 let itemIndex = null;
+let tokenIndex = null;
 
+const FOLD = {
+  'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x',
+  'у': 'y', 'к': 'k', 'м': 'm', 'т': 't', 'в': 'b', 'н': 'h'
+};
+
+// OCR путает латиницу с похожими кириллическими буквами; сводим их к одному виду
+// одинаково для текста и названий предметов.
 function norm(s) {
-  return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
+  return String(s || '').toLowerCase().replace(/ё/g, 'е')
+    .replace(/[^a-zа-я0-9]+/g, ' ')
+    .replace(/[аеорсхукмтвн]/g, ch => FOLD[ch])
+    .trim();
 }
 
 function tokens(s) {
@@ -87,6 +98,14 @@ function loadItems() {
       tokens: tokens(it.n),
       grams: bigrams(it.n)
     };
+  }
+  tokenIndex = new Map();
+  for (const id in itemIndex) {
+    for (const t of itemIndex[id].tokens) {
+      let arr = tokenIndex.get(t);
+      if (!arr) tokenIndex.set(t, arr = []);
+      if (arr.length < 150) arr.push(id);
+    }
   }
   return itemIndex;
 }
@@ -290,43 +309,119 @@ async function captureAroundCursor() {
   return cropped;
 }
 
-async function recognize(img) {
+function otsu(gray) {
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
+  const total = gray.length;
+  let sum = 0;
+  for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sumB = 0, wB = 0, best = 0, thr = 128;
+  for (let i = 0; i < 256; i++) {
+    wB += hist[i];
+    if (!wB) continue;
+    const wF = total - wB;
+    if (!wF) break;
+    sumB += i * hist[i];
+    const mB = sumB / wB;
+    const mF = (sum - sumB) / wF;
+    const between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > best) { best = between; thr = i; }
+  }
+  return thr;
+}
+
+// Увеличение + серый + бинаризация: мелкий текст тултипа читается заметно лучше.
+function preprocess(img) {
+  const scaled = img;
+  const bmp = scaled.toBitmap();
+  const n = bmp.length / 4;
+  const gray = new Uint8Array(n);
+  for (let i = 0, j = 0; i < bmp.length; i += 4, j++) {
+    gray[j] = (bmp[i] * 0.11 + bmp[i + 1] * 0.59 + bmp[i + 2] * 0.30) | 0;
+  }
+  const thr = otsu(gray);
+  for (let i = 0, j = 0; i < bmp.length; i += 4, j++) {
+    const v = gray[j] > thr ? 255 : 0;
+    bmp[i] = bmp[i + 1] = bmp[i + 2] = v;
+    bmp[i + 3] = 255;
+  }
+  return nativeImage.createFromBitmap(bmp, scaled.getSize());
+}
+
+async function recognizeImage(img, psm) {
   const worker = await getWorker();
-  const { data } = await worker.recognize(img.toPNG());
-  return data.text || '';
+  try { await worker.setParameters({ tessedit_pageseg_mode: psm || '6' }); } catch {}
+  const pre = preprocess(img);
+  try {
+    const res = await Promise.race([
+      worker.recognize(pre.toPNG()),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('OCR не ответил за 5 с')), 5000))
+    ]);
+    return res.data.text || '';
+  } catch (e) {
+    try { await worker.terminate(); } catch {}
+    workerPromise = null;
+    throw e;
+  }
+}
+
+async function recognize(img) {
+  return recognizeImage(img, '6');
 }
 
 function matchText(text) {
   const all = loadItems();
+  if (!tokenIndex) return null;
   const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 4);
+  const data = [];
+  for (const line of lines) {
+    const grams = bigrams(line);
+    if (grams.size < 3) continue;
+    const tk = new Set(tokens(line));
+    if (!tk.size) continue;
+    data.push({ norm: norm(line), grams, tokens: tk });
+  }
+  if (!data.length) return null;
+
+  const cand = new Set();
+  for (const d of data) {
+    for (const t of d.tokens) {
+      const arr = tokenIndex.get(t);
+      if (arr) for (const id of arr) cand.add(id);
+    }
+  }
+  const ids = cand.size ? cand : new Set(Object.keys(all));
+
   let best = null;
   let bestScore = 0;
+  let bestName = '';
   let secondScore = 0;
-  for (const line of lines) {
-    const lg = bigrams(line);
-    if (lg.size < 3) continue;
-    const lt = new Set(tokens(line));
-    if (!lt.size) continue;
-    for (const id in all) {
-      const it = all[id];
+  for (const id of ids) {
+    const it = all[id];
+    const nm = norm(it.name);
+    for (const d of data) {
       let hit = 0;
-      for (const t of it.tokens) if (lt.has(t)) hit++;
+      for (const t of it.tokens) if (d.tokens.has(t)) hit++;
       const cover = it.tokens.length ? hit / it.tokens.length : 0;
-      const sim = dice(lg, it.grams);
-      let score = 0.55 * sim + 0.45 * cover;
-      if (it.short && norm(line).includes(norm(it.short))) score = Math.min(1, score + 0.06);
+      const sim = dice(d.grams, it.grams);
+      let score = 0.6 * sim + 0.4 * cover;
+      if (it.short && d.norm.includes(norm(it.short))) score = Math.min(1, score + 0.06);
+      if (nm === d.norm) score = 1;
       if (score > bestScore) {
-        secondScore = bestScore;
+        if (bestName && bestName !== nm) secondScore = Math.max(secondScore, bestScore);
         bestScore = score;
         best = it;
-      } else if (score > secondScore) {
+        bestName = nm;
+      } else if (score > secondScore && nm !== bestName) {
         secondScore = score;
       }
     }
   }
   if (!best) return null;
-  if (bestScore < 0.68) return null;
-  if (bestScore - secondScore < 0.04) return null;
+  if (bestScore < 0.66) return null;
+  // при уверенном совпадении близкий второй кандидат не должен мешать:
+  // у предметов бывают почти одинаковые названия.
+  if (bestScore < 0.9 && bestScore - secondScore < 0.05) return null;
   return best;
 }
 
@@ -376,10 +471,19 @@ async function scan(opts) {
       return { ok: true, matched: true, cached: true, name: lastMatch.name, price: lastMatch.price, total, count };
     }
     lastHash = hash;
-    const text = await recognize(img);
+    let text = await recognize(img);
+    let item = matchText(text);
+    if (!item) {
+      try {
+        const text2 = await recognizeImage(img, '4');
+        if (text2) {
+          text = text + '\n' + text2;
+          item = matchText(text);
+        }
+      } catch { /* второй проход не удался — не критично */ }
+    }
     lastText = text;
     lastScanAt = Date.now();
-    const item = matchText(text);
     if (!item) {
       if (!silent) showOverlay({ state: 'none' });
       lastMatch = null;
