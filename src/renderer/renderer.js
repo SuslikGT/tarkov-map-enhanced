@@ -268,6 +268,7 @@ function applySettings(s) {
   if (el('setTtEnabled')) el('setTtEnabled').checked = !!s.ttEnabled;
   if (el('setScannerEnabled')) el('setScannerEnabled').checked = !!s.scannerEnabled;
   if (el('setScannerPriceMode')) el('setScannerPriceMode').value = s.scannerPriceMode === 'pve' ? 'pve' : 'pvp';
+  if (el('setScannerHover')) el('setScannerHover').checked = s.scannerHover !== false;
   if (el('setTtToken')) el('setTtToken').value = s.ttToken || '';
   updateTtLevelUI();
   el('setTrailMax').value = s.trailMax || 60;
@@ -2685,6 +2686,10 @@ function bindUI() {
     window.api.settingsSet({ scannerEnabled: e.target.checked });
     await window.api.scannerSetEnabled(e.target.checked);
     setScannerState(e.target.checked ? 'Сканер включён: F8 — цена, F9 — сброс' : 'Сканер выключен', e.target.checked ? 'ok' : '');
+  };
+  if (el('setScannerHover')) el('setScannerHover').onchange = e => {
+    S.settings.scannerHover = e.target.checked;
+    window.api.settingsSet({ scannerHover: e.target.checked });
   };
   if (el('setScannerPriceMode')) el('setScannerPriceMode').onchange = e => {
     S.settings.scannerPriceMode = e.target.value === 'pve' ? 'pve' : 'pvp';

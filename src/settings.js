@@ -8,6 +8,7 @@ const DEFAULTS = {
   autoUpdate: true,
   scannerEnabled: false,
   scannerPriceMode: 'pvp',
+  scannerHover: true,
   ttEnabled: false,
   ttToken: '',
   ttTasks: {},

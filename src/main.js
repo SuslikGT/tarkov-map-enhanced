@@ -127,7 +127,7 @@ function clampUiScale(v) {
 
 app.whenReady().then(() => {
   createWindow();
-  scanner.init(settings);
+  scanner.init(settings, win);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
