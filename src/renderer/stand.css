@@ -1,0 +1,320 @@
+/* Информационный стенд: предметы, цены, рецепты, окупаемость */
+
+.stand {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; flex-direction: column;
+  background: radial-gradient(1200px 600px at 18% -10%, #17202a 0%, #0b0d10 55%);
+}
+.stand[hidden] { display: none; }
+
+.stand-head {
+  display: flex; align-items: center; gap: 18px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #141a21, #0f1318);
+  flex: 0 0 auto;
+}
+.stand-title { display: flex; align-items: center; gap: 11px; min-width: 236px; }
+.stand-logo {
+  width: 30px; height: 30px; border-radius: 9px; flex: 0 0 auto;
+  background:
+    linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 55%, #ffb86b 100%);
+  box-shadow: 0 0 0 1px rgba(255,90,60,.35), 0 8px 22px rgba(255,59,48,.22);
+  position: relative;
+}
+.stand-logo::after {
+  content: ""; position: absolute; inset: 8px;
+  border: 2px solid rgba(11,13,16,.75); border-radius: 3px;
+}
+.stand-title b { display: block; font-size: 14px; letter-spacing: .2px; }
+.stand-title i { display: block; font-style: normal; font-size: 11px; color: var(--txt-mute); }
+
+.stand-tabs { display: flex; gap: 4px; background: #0e1217; border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.stand-tab {
+  border: 0; background: transparent; color: var(--txt-dim);
+  padding: 7px 14px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+  transition: background .15s, color .15s;
+}
+.stand-tab:hover { color: var(--txt); background: #171d24; }
+.stand-tab.is-active { background: linear-gradient(180deg, #2a333d, #1d242c); color: #fff; box-shadow: 0 1px 0 rgba(255,255,255,.06) inset; }
+
+.stand-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.stand-updated { font-size: 11.5px; color: var(--txt-mute); font-variant-numeric: tabular-nums; }
+.stand-updated.live { color: var(--green); }
+
+.seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button {
+  border: 0; background: #12171d; color: var(--txt-dim);
+  padding: 6px 13px; font-size: 11.5px; font-weight: 700; letter-spacing: .3px;
+}
+.seg button.on { background: linear-gradient(180deg, #33404c, #232c35); color: #fff; }
+.seg button.on[data-mode="pve"] { background: linear-gradient(180deg, #2d4a35, #1f3327); color: #b7f0c6; }
+
+.stand-body { flex: 1 1 auto; display: flex; min-height: 0; }
+
+.stand-side {
+  width: 252px; flex: 0 0 auto;
+  border-right: 1px solid var(--line);
+  padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  overflow: auto; background: rgba(13,17,21,.6);
+}
+.stand-side input[type="search"] {
+  width: 100%; padding: 9px 11px; border-radius: 8px;
+  border: 1px solid var(--line); background: #0e1217; color: var(--txt);
+  font: inherit; font-size: 12.5px; outline: none;
+}
+.stand-side input[type="search"]:focus { border-color: #3b4753; }
+.stand-side-head { font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--txt-mute); margin-top: 4px; }
+.stand-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.stand-chip {
+  border: 1px solid var(--line); background: #10151a; color: var(--txt-dim);
+  border-radius: 999px; padding: 4px 9px; font-size: 11px;
+}
+.stand-chip.on { background: rgba(255,59,48,.16); border-color: rgba(255,59,48,.5); color: #ffd7d3; }
+.stand-count { margin-top: auto; font-size: 11px; color: var(--txt-mute); }
+
+.stand-main { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 16px 18px 40px; }
+
+.stand-detail {
+  width: 372px; flex: 0 0 auto;
+  border-left: 1px solid var(--line);
+  overflow: auto; padding: 16px;
+  background: linear-gradient(180deg, #10151a, #0c1014);
+}
+.stand-detail[hidden] { display: none; }
+
+/* ---------- карточки предметов ---------- */
+.igrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; }
+.icard {
+  position: relative; display: flex; flex-direction: column; gap: 6px;
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+  background: linear-gradient(180deg, #141a20, #10151a);
+  cursor: pointer; transition: border-color .15s, transform .12s, background .15s;
+  min-height: 172px;
+}
+.icard:hover { border-color: #3a4854; transform: translateY(-1px); }
+.icard.sel { border-color: rgba(255,59,48,.65); box-shadow: 0 0 0 1px rgba(255,59,48,.28) inset; }
+.icard-img {
+  height: 82px; display: flex; align-items: center; justify-content: center;
+  border-radius: 8px; background:
+    radial-gradient(80% 80% at 50% 45%, rgba(255,255,255,.05), transparent 70%), #0d1115;
+}
+.icard-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.icard-name {
+  font-size: 12px; line-height: 1.3; font-weight: 600;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  min-height: 31px;
+}
+.icard-sub { font-size: 10.5px; color: var(--txt-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icard-price { margin-top: auto; display: flex; align-items: baseline; gap: 6px; }
+.icard-price b { font-size: 13px; color: var(--gold); font-variant-numeric: tabular-nums; }
+.icard-price i { font-style: normal; font-size: 10.5px; color: var(--txt-mute); }
+.chg-up { color: var(--green); }
+.chg-dn { color: var(--accent); }
+
+.stand-more { margin: 18px auto 0; display: block; }
+.stand-empty { padding: 60px 20px; text-align: center; color: var(--txt-mute); }
+
+/* ---------- таблица цен ---------- */
+.ptable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ptable th {
+  position: sticky; top: -16px; z-index: 2;
+  background: #0e1217; text-align: left; font-weight: 600; color: var(--txt-dim);
+  padding: 9px 10px; border-bottom: 1px solid var(--line); cursor: pointer; white-space: nowrap;
+}
+.ptable th.num, .ptable td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ptable td { padding: 7px 10px; border-bottom: 1px solid var(--line-soft); }
+.ptable tr:hover td { background: rgba(255,255,255,.025); }
+.ptable .pname { display: flex; align-items: center; gap: 9px; }
+.ptable .pname img { width: 34px; height: 34px; object-fit: contain; }
+.ptable .pname span { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.price-main { color: var(--gold); font-weight: 600; }
+
+/* ---------- крафты ---------- */
+.crafts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.craft-card {
+  border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+  background: linear-gradient(180deg, #141a20, #0f1419);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.craft-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.craft-station { font-size: 11px; color: var(--accent-2); font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+.craft-time { font-size: 11px; color: var(--txt-mute); }
+.craft-line { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.craft-line img { width: 30px; height: 30px; object-fit: contain; background: #0d1115; border-radius: 6px; }
+.craft-line .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.craft-line .qt { color: var(--txt-dim); font-variant-numeric: tabular-nums; }
+.craft-line .pr { color: var(--txt-mute); font-variant-numeric: tabular-nums; }
+.craft-out { border-top: 1px solid var(--line-soft); padding-top: 8px; }
+.craft-out .nm { color: #fff; font-weight: 600; }
+.craft-profit { display: flex; justify-content: space-between; font-size: 12px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.craft-profit b { font-variant-numeric: tabular-nums; }
+
+/* «Нужно» и «Получается» — отдельные блоки, чтобы не сливались */
+.craft-block {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 9px;
+  background: #0d1216;
+}
+.craft-block.out {
+  border-color: rgba(74, 208, 122, .38);
+  background: linear-gradient(180deg, rgba(74, 208, 122, .10), rgba(74, 208, 122, .02));
+}
+.craft-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 7px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .7px;
+  color: var(--txt-mute);
+}
+.craft-label b {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--txt-dim);
+  font-variant-numeric: tabular-nums;
+}
+.craft-block.out .craft-label { color: #8fdcaa; }
+.craft-block.out .craft-label b { color: #d6f7e1; }
+.craft-arrow {
+  text-align: center;
+  color: var(--txt-mute);
+  font-size: 13px;
+  line-height: 1;
+  margin: 4px 0;
+}
+.craft-block .craft-line { padding: 3px 4px; border-radius: 7px; }
+.craft-block .craft-line:hover { background: rgba(255, 255, 255, .045); }
+.craft-block .craft-line + .craft-line { margin-top: 5px; }
+.craft-line .nm { min-width: 0; }
+.craft-line .pr, .craft-line .qt { white-space: nowrap; flex: 0 0 auto; }
+.craft-perhour { margin-left: auto; color: var(--txt-mute); font-variant-numeric: tabular-nums; }
+
+/* ---------- деталь предмета ---------- */
+.dt-head { display: flex; gap: 12px; align-items: flex-start; }
+.dt-head img { width: 92px; height: 92px; object-fit: contain; background: #0d1115; border-radius: 10px; }
+.dt-name { font-size: 14px; font-weight: 700; line-height: 1.3; }
+.dt-sub { font-size: 11.5px; color: var(--txt-mute); margin-top: 3px; }
+.dt-close { margin-left: auto; }
+.dt-prices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.dt-price { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #0e1217; }
+.dt-price span { display: block; font-size: 10.5px; color: var(--txt-mute); text-transform: uppercase; letter-spacing: .5px; }
+.dt-price b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.dt-price.sel { border-color: rgba(255,59,48,.45); }
+.dt-block { margin-top: 14px; }
+.dt-block h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--txt-dim); margin-bottom: 7px; }
+.dt-desc { font-size: 12px; color: #b9c3cc; line-height: 1.5; user-select: text; }
+.dt-list { display: flex; flex-direction: column; gap: 5px; }
+.dt-row {
+  display: flex; align-items: center; gap: 8px; font-size: 12px;
+  padding: 5px 7px; border-radius: 7px; background: #0e1217; border: 1px solid var(--line-soft);
+}
+.dt-row img { width: 26px; height: 26px; object-fit: contain; }
+.dt-row .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt-row .v { color: var(--txt-dim); font-variant-numeric: tabular-nums; }
+.dt-row.link { cursor: pointer; }
+.dt-row.link:hover { border-color: #3a4854; }
+.dt-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.dt-tag { font-size: 10.5px; padding: 3px 8px; border-radius: 999px; background: #161d24; border: 1px solid var(--line); color: var(--txt-dim); }
+.dt-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.dt-note { font-size: 11px; color: var(--txt-mute); margin-top: 8px; }
+
+/* ---------- полноэкранная карточка предмета ---------- */
+.ipage {
+  position: fixed; inset: 0; z-index: 80;
+  background: rgba(6, 8, 10, .74);
+  backdrop-filter: blur(7px);
+  display: flex;
+}
+.ipage[hidden] { display: none; }
+.ipage-wrap {
+  margin: auto;
+  width: min(1240px, 96vw);
+  height: min(930px, 94vh);
+  display: flex;
+  background: linear-gradient(180deg, #10161c, #0b0f13);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
+  overflow: hidden;
+}
+.ipage-scroll { flex: 1 1 auto; overflow: auto; padding: 16px 22px 34px; }
+
+.ipage-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.ipage-crumb { font-size: 11px; color: var(--txt-mute); text-transform: uppercase; letter-spacing: .7px; }
+
+.ipage-hero {
+  display: flex; gap: 22px; padding: 18px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background:
+    radial-gradient(120% 150% at 0% 0%, rgba(255, 59, 48, .12), transparent 58%),
+    linear-gradient(180deg, #161d24, #10151a);
+}
+.ipage-art {
+  width: 196px; height: 196px; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(70% 70% at 50% 45%, rgba(255,255,255,.06), transparent 70%), #0c1115;
+  border: 1px solid var(--line); border-radius: 12px;
+}
+.ipage-art img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ipage-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.ipage-cats { display: flex; gap: 6px; flex-wrap: wrap; }
+.ipage-name { font-size: 22px; line-height: 1.22; font-weight: 800; }
+.ipage-short { font-size: 12px; color: var(--txt-dim); }
+.ipage-prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 8px; }
+.ipage-tile { border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px; background: #0e1318; }
+.ipage-tile span { display: block; font-size: 9.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--txt-mute); }
+.ipage-tile b { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.ipage-tile.hot { border-color: rgba(255, 59, 48, .5); background: rgba(255, 59, 48, .09); }
+.ipage-tile.pve b { color: #b7f0c6; }
+.ipage-tile.hot.pve { border-color: rgba(74, 208, 122, .5); background: rgba(74, 208, 122, .09); }
+
+.ipage-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(344px, 1fr)); gap: 14px; margin-top: 14px; }
+.ipage-sec { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: linear-gradient(180deg, #131920, #0f1419); }
+.ipage-sec h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--txt-dim); margin-bottom: 8px; }
+.ipage-h5 { font-size: 10.5px; color: var(--txt-mute); margin: 9px 0 4px; text-transform: uppercase; letter-spacing: .5px; }
+.ipage-badge { font-size: 10px; padding: 2px 7px; border-radius: 999px; background: #1a232b; border: 1px solid var(--line); color: var(--txt-dim); white-space: nowrap; }
+.ipage-badge.opt { background: rgba(217, 177, 84, .12); border-color: rgba(217, 177, 84, .38); color: #ecd9a6; }
+.ipage-maplink { padding: 2px 8px; font-size: 11px; }
+.ipage-sec .dt-row { flex-wrap: wrap; row-gap: 2px; }
+.ipage-sec .dt-row .nm { min-width: 0; flex: 1 1 120px; }
+.ipage-sec .dt-row .v { white-space: nowrap; }
+
+.dt-list.scroll { max-height: 300px; overflow: auto; }
+.dt-row .v.chg-up { color: var(--green); }
+
+@media (max-width: 980px) {
+  .ipage-hero { flex-direction: column; }
+  .ipage-art { width: 100%; height: 170px; }
+}
+
+@media (max-width: 1180px) {
+  .stand-detail { position: fixed; right: 0; top: 0; bottom: 0; width: 360px; z-index: 70; box-shadow: var(--shadow); }
+}
+@media (max-width: 900px) {
+  .stand-side { width: 196px; padding: 10px; }
+  .stand-tabs { overflow-x: auto; }
+  .stand-updated { display: none; }
+  .igrid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+}
+
+/* Панель фильтра по предмету на карте */
+.focus-bar {
+  border: 1px solid rgba(255, 59, 48, .38);
+  background: linear-gradient(180deg, rgba(255, 59, 48, .10), rgba(255, 59, 48, .03));
+  border-radius: 10px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.focus-bar-text { font-size: 12px; font-weight: 600; color: #ffd9d5; }
+.focus-bar-sub { font-size: 11px; color: var(--txt-dim); line-height: 1.35; }
+.focus-bar .btn { align-self: flex-start; margin-top: 4px; }

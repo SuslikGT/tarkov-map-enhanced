@@ -8,6 +8,10 @@ contextBridge.exposeInMainWorld('api', {
   loadQuestTree: () => ipcRenderer.invoke('data:questTree'),
   markerUrl: (file) => ipcRenderer.invoke('assets:marker', file),
 
+  standLoad: () => ipcRenderer.invoke('stand:load'),
+  standPrices: (force) => ipcRenderer.invoke('stand:prices', force),
+  standIcon: (id) => ipcRenderer.invoke('stand:icon', id),
+
   mapsDir: () => ipcRenderer.invoke('maps:dir'),
   mapsStatus: (files) => ipcRenderer.invoke('maps:status', files),
   mapsDownload: (files) => ipcRenderer.invoke('maps:download', files),
@@ -21,6 +25,7 @@ contextBridge.exposeInMainWorld('api', {
 
   settingsAll: () => ipcRenderer.invoke('settings:all'),
   settingsSet: (patch) => ipcRenderer.invoke('settings:set', patch),
+  setUiScale: (scale) => ipcRenderer.invoke('app:setUiScale', scale),
 
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
   startWatch: (dir) => ipcRenderer.invoke('screenshots:start', dir),

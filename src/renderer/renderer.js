@@ -51,6 +51,7 @@ const DEFAULT_LAYERS = {
   containers: true,
   looseLoot: false,
   extracts: true,
+  extractsScav: true,
   transits: true,
   spawnPlayers: false,
   spawnBots: false,
@@ -70,6 +71,7 @@ const LAYER_DEFS = [
   { id: 'containers', ru: 'Контейнеры', icon: 'container_duffle-bag.png' },
   { id: 'looseLoot', ru: 'Свободный лут', icon: 'loose_loot.png' },
   { id: 'extracts', ru: 'Выходы', icon: 'extract_pmc.png' },
+  { id: 'extractsScav', ru: 'Выходы диких', icon: 'extract_scav.png' },
   { id: 'transits', ru: 'Транзиты', icon: 'extract_transit.png' },
   { id: 'spawnPlayers', ru: 'Спавны игроков', icon: 'spawn_pmc.png' },
   { id: 'spawnBots', ru: 'Спавны ботов', icon: 'spawn_scav.png' },
@@ -216,6 +218,7 @@ async function boot() {
   S.maps = data.maps;
   S.containerIcons = (window.CONTAINER_ICONS || {});
   S.quests = data.quests || {};
+  S.transitNames = data.transitNames || {};
   const tasksFull = await window.api.loadTasksFull();
   S.tasks = (tasksFull && tasksFull.tasks && tasksFull.tasks.length) ? tasksFull.tasks : (data.tasks || []);
   S.questTree = await window.api.loadQuestTree();
@@ -261,6 +264,31 @@ function applySettings(s) {
 
   const q = s.mapQuality === 'lazy' || s.mapQuality === 'full' ? s.mapQuality : 'compact';
   document.querySelectorAll('input[name="mapQuality"]').forEach(r => { r.checked = r.value === q; });
+
+  const panelHidden = !!s.panelHidden;
+  document.body.classList.toggle('left-hidden', panelHidden);
+  const panelBtn = el('btnPanel');
+  if (panelBtn) {
+    panelBtn.textContent = panelHidden ? '◨' : '◧';
+    panelBtn.title = panelHidden ? 'Показать левую панель' : 'Скрыть левую панель';
+  }
+
+  const rightHidden = !!s.rightPanelHidden;
+  document.body.classList.toggle('right-hidden', rightHidden);
+  const rightBtn = el('btnRightPanel');
+  if (rightBtn) {
+    rightBtn.textContent = rightHidden ? '◧' : '◨';
+    rightBtn.title = rightHidden ? 'Показать правую панель' : 'Скрыть правую панель';
+  }
+
+  const uiScale = clampScale(s.uiScale);
+  if (el('setUiScale')) el('setUiScale').value = String(uiScale);
+  if (window.api && window.api.setUiScale) window.api.setUiScale(uiScale);
+}
+
+function clampScale(v) {
+  const n = Number(v) || 1;
+  return Math.min(1.5, Math.max(0.85, n));
 }
 
 // ---------- качество карт ----------
@@ -751,6 +779,7 @@ function buildFilters() {
         const on = S.layersOn['c_' + g.ids[0]] !== false;
         const label = document.createElement('label');
         label.className = 'filter-item';
+        label.dataset.tids = g.ids.join(',');
 
         const input = document.createElement('input');
         input.type = 'checkbox';
@@ -794,9 +823,15 @@ function buildFilters() {
 
 function bulkToggle(mode) {
   const on = mode === 'all';
-  document.querySelectorAll('#filters input[type=checkbox]').forEach(inp => {
+  document.querySelectorAll('#filters label.filter-item').forEach(label => {
+    const inp = label.querySelector('input[type=checkbox]');
+    if (!inp) return;
     inp.checked = on;
-    S.layersOn[inp.dataset.cat || inp.dataset.cat] = on;
+    if (label.dataset.tids) {
+      for (const tid of label.dataset.tids.split(',')) S.layersOn['c_' + tid] = on;
+    } else if (inp.dataset.cat) {
+      S.layersOn[inp.dataset.cat] = on;
+    }
   });
   window.api.settingsSet({ layerOn: S.layersOn });
   draw();
@@ -1094,9 +1129,9 @@ function renderCanvas() {
   const smallPx = 18;
 
   S.hits = [];
-  const hit = (x, y, label, icon) => {
+  const hit = (x, y, label, icon, meta) => {
     if (x < -50 || y < -50 || x > vw + 50 || y > vh + 50) return;
-    S.hits.push({ x, y, r: iconPx * 0.6, label, icon });
+    S.hits.push(Object.assign({ x, y, r: iconPx * 0.6, label, icon }, meta || {}));
   };
   const visible = (x, y) => x > -60 && y > -60 && x < vw + 60 && y < vh + 60;
 
@@ -1125,13 +1160,16 @@ function renderCanvas() {
       const [x, y] = cam(t.x, t.z);
       if (!visible(x, y)) continue;
       drawIcon(ctx, 'extract_transit.png', x, y, iconPx);
-      hit(x, y, t.title || 'Переход на другую карту', 'extract_transit.png');
+      const trName = (S.transitNames && S.transitNames[t.map]) || 'другая карта';
+      hit(x, y, 'Переход → ' + trName, 'extract_transit.png', { transitTo: t.map });
     }
   }
 
-  // выходы
-  if (L.extracts) {
+  // выходы: ЧВК и дикие включаются независимо
+  if (L.extracts || L.extractsScav) {
     for (const e of map.extracts) {
+      const isScav = e.faction === 'scav';
+      if (isScav ? !L.extractsScav : !L.extracts) continue;
       if (!onFloor(e.x, e.z, e.y)) continue;
       escOutline(ctx, e.outline, e.faction === 'pmc' ? '#4aa8ff' : e.faction === 'scav' ? '#d9a94a' : '#7ad07a', 0.14, cam);
       const [x, y] = cam(e.x, e.z);
@@ -1139,7 +1177,9 @@ function renderCanvas() {
       const file = e.faction === 'pmc' ? 'extract_pmc.png' : e.faction === 'scav' ? 'extract_scav.png' : 'extract_shared.png';
       drawIcon(ctx, file, x, y, iconPx);
       const exTitle = (window.exitName ? window.exitName(e.name, e.faction) : e.name);
-      hit(x, y, 'Выход · ' + exTitle, file);
+      const facRu = e.faction === 'scav' ? 'дикий' : e.faction === 'pmc' ? 'ЧВК' : 'общий';
+      const needSwitch = (e.switches && e.switches.length) || e.switch;
+      hit(x, y, 'Выход · ' + exTitle + ' (' + facRu + ')' + (needSwitch ? ' · нужен рубильник' : ''), file);
     }
   }
 
@@ -1214,12 +1254,24 @@ function renderCanvas() {
   // контейнеры
   if (L.containers) {
     for (const c of map.containers) {
-      const meta = S.containerIcons[c.t];
+      const meta = S.containerIcons[c.t] || { icon: 'container_crate', ru: 'Контейнер' };
       if (!meta) continue;
       if (S.layersOn['c_' + c.t] === false) continue;
+      if (S.itemFocus && S.itemFocus.kind === 'container' && S.itemFocus.exact && c.t !== S.itemFocus.id) continue;
       if (!onFloor(c.x, c.z, c.y)) continue;
       const [x, y] = cam(c.x, c.z);
       if (!visible(x, y)) continue;
+      // Иначе 1000+ иконок на карте сливаются в нечитаемую кашу.
+      if (S.view.scale < 1.8) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 176, 59, .9)';
+        ctx.fill();
+        ctx.restore();
+        hit(x, y, meta.ru, meta.icon + '.png');
+        continue;
+      }
       drawIcon(ctx, meta.icon + '.png', x, y, iconPx);
       hit(x, y, meta.ru, meta.icon + '.png');
     }
@@ -1228,6 +1280,8 @@ function renderCanvas() {
   // свободный лут
   if (L.looseLoot) {
     for (const c of map.looseLoot) {
+      if (S.itemFocus && S.itemFocus.kind === 'loose' && !(c.items || []).includes(S.itemFocus.id)) continue;
+      if (!S.itemFocus && S.view.scale < 1.5) continue;
       if (!onFloor(c.x, c.z, c.y)) continue;
       const [x, y] = cam(c.x, c.z);
       if (!visible(x, y)) continue;
@@ -1243,7 +1297,7 @@ function renderCanvas() {
       const [x, y] = cam(l.x, l.z);
       if (!visible(x, y)) continue;
       drawIcon(ctx, l.key ? 'key.png' : 'lock.png', x, y, smallPx);
-      hit(x, y, l.key ? 'Замок под ключ' : 'Заперто', l.key ? 'key.png' : 'lock.png');
+      hit(x, y, l.key ? ('Замок · нужен ключ: ' + (l.keyName || 'неизвестный ключ')) : 'Заперто', l.key ? 'key.png' : 'lock.png', { lockKey: l.key || null });
     }
   }
 
@@ -1254,7 +1308,7 @@ function renderCanvas() {
       const [x, y] = cam(s.x, s.z);
       if (!visible(x, y)) continue;
       drawIcon(ctx, 'switch.png', x, y, smallPx);
-      hit(x, y, switchTitle(s), 'switch.png');
+      hit(x, y, switchTitle(s) + (s.place ? ' · ' + s.place : ''), 'switch.png', { switchId: s.id });
     }
   }
 
@@ -1294,8 +1348,43 @@ function renderCanvas() {
         const [x, y] = cam(pt.x, pt.z);
         if (!visible(x, y)) continue;
         drawIcon(ctx, 'quest_objective.png', x, y, iconPx * 0.95);
-        hit(x, y, 'Задание: ' + (obj.name || 'Задание') + (obj.trader ? ' · ' + obj.trader : '') + (obj.level ? ' · LL' + obj.level : ''), 'quest_objective.png');
+        hit(x, y, 'Задание: ' + (obj.name || 'Задание') + (obj.trader ? ' · ' + obj.trader : '') + (obj.level ? ' · LL' + obj.level : ''), 'quest_objective.png', { taskId: obj.id, questName: obj.name, trader: obj.trader, level: obj.level });
       }
+    }
+  }
+
+  // Точки предмета: яркие метки поверх слоёв, без фильтра по этажу
+  if (S.itemFocus) {
+    const fpts = S.itemFocus.kind === 'loose'
+      ? map.looseLoot.filter((c) => (c.items || []).includes(S.itemFocus.id))
+      : map.containers.filter((c) => c.t === S.itemFocus.id);
+    for (const pt of fpts) {
+      const [px, py] = cam(pt.x, pt.z);
+      if (!visible(px, py)) continue;
+      const icon = itemIconFor(S.itemFocus.id);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, 13, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 59, 48, .18)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ff3b30';
+      ctx.stroke();
+      if (icon) {
+        ctx.beginPath();
+        ctx.arc(px, py, 11, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(10, 12, 16, .78)';
+        ctx.fill();
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(icon, px - 10, py - 10, 20, 20);
+      } else {
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffe6e3';
+        ctx.fill();
+      }
+      ctx.restore();
+      hit(px, py, (S.itemFocus.name || 'Предмет') + ' · высота ' + pt.y, 'loose_loot.png');
     }
   }
 
@@ -1592,6 +1681,19 @@ function setQuestItem(key, index, value) {
   window.api.settingsSet({ questItems: all });
 }
 
+function openTaskById(taskId, hitInfo) {
+  const list = S.tasks || [];
+  const t = list.find(x => x && (x.taskId === taskId || x.id === taskId));
+  if (t) return openTaskDetails(t);
+  const info = hitInfo || {};
+  return openTaskDetails({
+    name: info.questName || 'Задание',
+    trader: info.trader || '',
+    objectives: [],
+    description: ''
+  });
+}
+
 function openTaskDetails(t) {
   const modal = el('taskDetailsModal');
   if (!modal) return;
@@ -1857,6 +1959,7 @@ function renderQuestTree() {
   }
   const query = (el('treeSearch').value || '').trim().toLowerCase();
   const hideDone = el('treeHideDone').checked;
+  resetTreeThumbs();
   box.innerHTML = '';
 
   for (const tr of S.questTree.traders) {
@@ -1894,22 +1997,55 @@ function setupTree() {
   // колесо мыши приближает граф, сохраняя точку под курсором
   const body = el('treeBody');
   if (body) {
+    let wheelRaf = 0;
+    let wheelPending = null;
     body.addEventListener('wheel', e => {
       const canvas = el('treeCanvas');
       if (!canvas) return;
       e.preventDefault();
+      const rect = body.getBoundingClientRect();
       const old = parseFloat(canvas.dataset.scale || '1');
       const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-      const next = Math.max(0.35, Math.min(2, old * factor));
-      if (Math.abs(next - old) < 0.001) return;
-      const rect = body.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      canvas.dataset.scale = String(next);
-      canvas.style.zoom = next;
-      body.scrollLeft = (body.scrollLeft + mx) * (next / old) - mx;
-      body.scrollTop = (body.scrollTop + my) * (next / old) - my;
+      if (!wheelPending) {
+        wheelPending = { mx: e.clientX - rect.left, my: e.clientY - rect.top, next: old };
+      }
+      wheelPending.next = Math.max(0.35, Math.min(2, wheelPending.next * factor));
+      if (wheelRaf) return;
+      wheelRaf = requestAnimationFrame(() => {
+        wheelRaf = 0;
+        const target = wheelPending.next;
+        const from = parseFloat(canvas.dataset.scale || '1');
+        const { mx, my } = wheelPending;
+        wheelPending = null;
+        if (Math.abs(target - from) < 0.001) return;
+        canvas.dataset.scale = String(target);
+        canvas.style.zoom = target;
+        body.scrollLeft = (body.scrollLeft + mx) * (target / from) - mx;
+        body.scrollTop = (body.scrollTop + my) * (target / from) - my;
+        applyTreeDetail();
+      });
     }, { passive: false });
+
+
+    // перетаскивание древа левой кнопкой по пустому месту
+    let pan = null;
+    body.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      if (e.target.closest('.tree-card')) return;
+      pan = { x: e.clientX, y: e.clientY, sl: body.scrollLeft, st: body.scrollTop };
+      body.classList.add('panning');
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', e => {
+      if (!pan) return;
+      body.scrollLeft = pan.sl - (e.clientX - pan.x);
+      body.scrollTop = pan.st - (e.clientY - pan.y);
+    });
+    window.addEventListener('mouseup', () => {
+      if (!pan) return;
+      pan = null;
+      body.classList.remove('panning');
+    });
   }
 
   window.addEventListener('resize', () => {
@@ -1918,7 +2054,7 @@ function setupTree() {
 }
 
 // ---------- древо заданий (граф) ----------
-const TREE = { col: 246, row: 48, nodeW: 216, nodeH: 34 };
+const TREE = { col: 54, row: 34, nodeW: 46, nodeH: 26 };
 const TREE_COLORS = {
   prapor: '#c8a75a', therapist: '#6fb0c9', skier: '#8fbf7a', peacemaker: '#c98f6f',
   mechanic: '#9a8fd0', ragman: '#c97fa8', jaeger: '#8fb59a', lightkeeper: '#d0b28f',
@@ -1926,6 +2062,45 @@ const TREE_COLORS = {
 };
 
 function treeColor(slug) { return TREE_COLORS[slug] || '#8a8a8a'; }
+
+// раскладка торговца считается без DOM — нужно для ленивой отрисовки
+function treeLayout(tr) {
+  const all = (S.questTree && S.questTree.nodes) || {};
+  const members = Object.values(all).filter(n => n.trader === tr.slug);
+  const inSection = new Set(members.map(n => n.slug));
+
+  const kids = new Map();
+  for (const n of members) {
+    const p = n.parent && inSection.has(n.parent) ? n.parent : null;
+    if (!kids.has(p)) kids.set(p, []);
+    kids.get(p).push(n.slug);
+  }
+  const roots = kids.get(null) || [];
+
+  const pos = new Map();
+  let leaf = 0;
+  const placed = new Set();
+
+  function place(slug, depth) {
+    if (placed.has(slug)) return null;
+    placed.add(slug);
+    const children = (kids.get(slug) || []).filter(c => !placed.has(c));
+    let x;
+    if (!children.length) {
+      x = leaf++;
+    } else {
+      const xs = children.map(c => place(c, depth + 1)).filter(v => v != null);
+      x = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : leaf++;
+    }
+    pos.set(slug, { x, y: depth });
+    return x;
+  }
+  for (const r of roots) place(r, 0);
+
+  const maxDepth = Math.max(0, ...members.map(n => { const q = pos.get(n.slug); return q ? q.y : 0; }));
+  const cols = Math.max(1, leaf);
+  return { members, pos, width: cols * TREE.col, height: (maxDepth + 1) * TREE.row };
+}
 
 function buildTraderGraph(tr, query, hideDone) {
   const section = document.createElement('div');
@@ -1945,58 +2120,34 @@ function buildTraderGraph(tr, query, hideDone) {
 
   const graph = document.createElement('div');
   graph.className = 'tree-graph';
+  const layout = treeLayout(tr);
+  graph.style.width = layout.width + 'px';
+  graph.style.height = layout.height + 'px';
   section.appendChild(graph);
 
-  const all = (S.questTree && S.questTree.nodes) || {};
-  const members = Object.values(all).filter(n => n.trader === tr.slug);
-  const inSection = new Set(members.map(n => n.slug));
+  section._render = () => renderTraderContent(section, tr, layout, query, hideDone);
+  return section;
+}
 
-  const kids = new Map();
-  for (const n of members) {
-    const p = n.parent && inSection.has(n.parent) ? n.parent : null;
-    if (!kids.has(p)) kids.set(p, []);
-    kids.get(p).push(n.slug);
-  }
-  const roots = kids.get(null) || [];
+// карточки и связи создаются, только когда секция попала в поле зрения
+function renderTraderContent(section, tr, layout, query, hideDone) {
+  if (section.dataset.rendered === '1') return;
+  section.dataset.rendered = '1';
 
-  const pos = new Map();
-  let row = 0;
-  const placed = new Set();
-
-  function place(slug, depth) {
-    if (placed.has(slug)) return null;
-    placed.add(slug);
-    const children = (kids.get(slug) || []).filter(c => !placed.has(c));
-    let y;
-    if (!children.length) {
-      y = row++;
-    } else {
-      const ys = children.map(c => place(c, depth + 1)).filter(v => v != null);
-      y = ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : row++;
-    }
-    pos.set(slug, { x: depth, y });
-    return y;
-  }
-  for (const r of roots) place(r, 0);
-
-  const maxDepth = Math.max(0, ...members.map(n => { const p = pos.get(n.slug); return p ? p.x : 0; }));
-  const rows = Math.max(1, row);
-  const width = (maxDepth + 1) * TREE.col + 20;
-  const height = rows * TREE.row + 14;
-  graph.style.width = width + 'px';
-  graph.style.height = height + 'px';
+  const graph = section.querySelector('.tree-graph');
+  if (!graph) return;
 
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'tree-links');
-  svg.setAttribute('width', width);
-  svg.setAttribute('height', height);
+  svg.setAttribute('width', layout.width);
+  svg.setAttribute('height', layout.height);
   graph.appendChild(svg);
 
   const doneMap = completedTasks();
 
-  for (const n of members) {
-    const p = pos.get(n.slug);
-    if (!p) continue;
+  for (const n of layout.members) {
+    const q = layout.pos.get(n.slug);
+    if (!q) continue;
     const done = !!doneMap[questKey(n)];
     if (hideDone && done) continue;
 
@@ -2005,43 +2156,100 @@ function buildTraderGraph(tr, query, hideDone) {
     card.className = 'tree-card'
       + (done ? ' done' : '')
       + (query && !(n.name || '').toLowerCase().includes(query) ? ' dim' : '');
-    card.style.left = (p.x * TREE.col) + 'px';
-    card.style.top = (p.y * TREE.row) + 'px';
+    card.style.left = (q.x * TREE.col) + 'px';
+    card.style.top = (q.y * TREE.row) + 'px';
     card.title = n.name || n.slug;
     card.onclick = () => openTaskDetails(Object.assign({}, n, { trader: tr.name }));
 
-    const dot = document.createElement('span');
-    dot.className = 'tree-card-dot';
-    dot.style.background = treeColor(tr.slug);
+    const thumb = document.createElement('img');
+    thumb.className = 'tree-card-thumb';
+    thumb.alt = '';
+    if (n.images && n.images.length) thumb.dataset.src = n.images[0];
+    else thumb.classList.add('empty');
 
-    const name = document.createElement('span');
-    name.className = 'tree-card-name';
-    name.textContent = n.name || n.slug;
-
-    card.append(dot, name);
+    card.appendChild(thumb);
     graph.appendChild(card);
   }
 
-  for (const n of members) {
+  for (const n of layout.members) {
     if (!n.parent) continue;
-    const p = pos.get(n.slug);
-    const pp = pos.get(n.parent);
-    if (!p || !pp) continue;
+    const q = layout.pos.get(n.slug);
+    const pp = layout.pos.get(n.parent);
+    if (!q || !pp) continue;
     if (hideDone && doneMap[questKey(n)]) continue;
 
-    const x1 = pp.x * TREE.col + TREE.nodeW;
-    const y1 = pp.y * TREE.row + TREE.nodeH / 2;
-    const x2 = p.x * TREE.col;
-    const y2 = p.y * TREE.row + TREE.nodeH / 2;
-    const mid = (x1 + x2) / 2;
+    const x1 = pp.x * TREE.col + TREE.nodeW / 2;
+    const y1 = pp.y * TREE.row + TREE.nodeH;
+    const x2 = q.x * TREE.col + TREE.nodeW / 2;
+    const y2 = q.y * TREE.row;
+    const midY = (y1 + y2) / 2;
 
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M' + x1 + ',' + y1 + ' H' + mid + ' V' + y2 + ' H' + x2);
+    path.setAttribute('d', 'M' + x1 + ',' + y1 + ' V' + midY + ' H' + x2 + ' V' + y2);
     path.setAttribute('class', 'tree-link');
     svg.appendChild(path);
   }
 
-  return section;
+  loadTreeThumbs(graph);
+  applyTreeDetail();
+}
+
+let treeThumbObserver = null;
+let treeThumbQueue = [];
+let treeThumbActive = 0;
+
+function treeThumbPump() {
+  while (treeThumbActive < 4 && treeThumbQueue.length) {
+    const img = treeThumbQueue.shift();
+    treeThumbActive++;
+    window.api.questImage(img.dataset.src)
+      .then(data => { if (data) img.src = data; })
+      .catch(() => {})
+      .finally(() => { treeThumbActive--; treeThumbPump(); });
+  }
+}
+
+function resetTreeThumbs() {
+  if (treeThumbObserver) treeThumbObserver.disconnect();
+  treeThumbObserver = null;
+  treeThumbQueue = [];
+}
+
+// превью грузятся только когда карточка попала в поле зрения
+function loadTreeThumbs(root) {
+  if (!treeThumbObserver) {
+    treeThumbObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const img = entry.target;
+        treeThumbObserver.unobserve(img);
+        if (img.dataset.src && !img.src) treeThumbQueue.push(img);
+      }
+      treeThumbPump();
+    }, { root: el('treeBody'), rootMargin: '400px' });
+  }
+  root.querySelectorAll('img.tree-card-thumb[data-src]').forEach(img => {
+    if (img.dataset.obs === '1') return;
+    img.dataset.obs = '1';
+    treeThumbObserver.observe(img);
+  });
+}
+
+let treeSectionObserver = null;
+
+// секции достраиваются только когда попадают в поле зрения — иначе 580 карточек тормозят зум
+function observeTreeSections(canvas) {
+  if (treeSectionObserver) treeSectionObserver.disconnect();
+  const root = el('treeBody');
+  treeSectionObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const section = entry.target;
+      treeSectionObserver.unobserve(section);
+      if (typeof section._render === 'function') section._render();
+    }
+  }, { root, rootMargin: '400px' });
+  canvas.querySelectorAll('.tree-section').forEach(section => treeSectionObserver.observe(section));
 }
 
 function renderQuestTree2() {
@@ -2061,7 +2269,17 @@ function renderQuestTree2() {
   box.appendChild(canvas);
 
   for (const tr of S.questTree.traders) canvas.appendChild(buildTraderGraph(tr, query, hideDone));
+  observeTreeSections(canvas);
   fitTree();
+}
+
+function applyTreeDetail() {
+  const canvas = el('treeCanvas');
+  if (!canvas) return;
+  const scale = parseFloat(canvas.dataset.scale || '1') || 1;
+  // при сильном отдалении превью не рисуем — это главная причина тормозов
+  canvas.classList.toggle('low-detail', scale < 0.5);
+  canvas.classList.toggle('tiny', scale < 0.38);
 }
 
 function fitTree() {
@@ -2070,9 +2288,10 @@ function fitTree() {
   if (!box || !canvas) return;
   const width = canvas.scrollWidth || 1;
   const avail = Math.max(320, box.clientWidth - 24);
-  const scale = Math.max(0.55, Math.min(1, avail / width));
+  const scale = Math.max(0.6, Math.min(1, avail / width));
   canvas.dataset.scale = String(scale);
   canvas.style.zoom = scale;
+  applyTreeDetail();
 }
 
 function setTreeZoom(factor) {
@@ -2082,6 +2301,7 @@ function setTreeZoom(factor) {
   const next = Math.max(0.45, Math.min(1.6, cur * factor));
   canvas.dataset.scale = String(next);
   canvas.style.zoom = next;
+  applyTreeDetail();
 }
 
 function setupTasksUI() {
@@ -2193,7 +2413,55 @@ function bindUI() {
   };
 
   el('btnSettings').onclick = () => { el('settingsModal').hidden = false; };
+
+  if (el('btnPanel')) {
+    el('btnPanel').onclick = () => {
+      const hidden = !document.body.classList.contains('left-hidden');
+      document.body.classList.toggle('left-hidden', hidden);
+      S.settings.panelHidden = hidden;
+      window.api.settingsSet({ panelHidden: hidden });
+      const btn = el('btnPanel');
+      btn.textContent = hidden ? '◨' : '◧';
+      btn.title = hidden ? 'Показать левую панель' : 'Скрыть левую панель';
+      resizeOverlay();
+      draw();
+    };
+  }
   el('btnCloseSettings').onclick = () => { el('settingsModal').hidden = true; };
+
+  if (el('btnRightPanel')) {
+    el('btnRightPanel').onclick = () => {
+      const hidden = !document.body.classList.contains('right-hidden');
+      document.body.classList.toggle('right-hidden', hidden);
+      S.settings.rightPanelHidden = hidden;
+      window.api.settingsSet({ rightPanelHidden: hidden });
+      const btn = el('btnRightPanel');
+      btn.textContent = hidden ? '◧' : '◨';
+      btn.title = hidden ? 'Показать правую панель' : 'Скрыть правую панель';
+      resizeOverlay();
+      draw();
+    };
+  }
+
+  if (el('setUiScale')) {
+    el('setUiScale').onchange = e => {
+      const v = clampScale(e.target.value);
+      S.settings.uiScale = v;
+      window.api.settingsSet({ uiScale: v });
+      window.api.setUiScale(v);
+      resizeOverlay();
+      draw();
+    };
+  }
+
+  if (el('btnReportBug')) {
+    el('btnReportBug').onclick = () =>
+      window.api.openExternal('https://github.com/SuslikGT/tarkov-map-enhanced/issues/new/choose');
+  }
+  if (el('btnFeedback')) {
+    el('btnFeedback').onclick = () =>
+      window.api.openExternal('https://github.com/SuslikGT/tarkov-map-enhanced/discussions');
+  }
   el('setColor').oninput = e => {
     S.settings.playerColor = e.target.value;
     document.documentElement.style.setProperty('--accent', e.target.value);
@@ -2296,6 +2564,7 @@ function bindUI() {
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
     const found = pickHit(mx, my);
     if (!found) { hideTip(); return; }
+    if (found.taskId) { openTaskById(found.taskId, found); return; }
     showTip(found, mx, my, rect);
   });
 
@@ -2348,3 +2617,148 @@ window.addEventListener('DOMContentLoaded', () => {
     if (st) st.textContent = 'Ошибка: ' + e.message;
   });
 });
+
+// Связка с «Информационным стендом»: переход к карте по её ключу.
+window.selectMapById = (id) => { try { return selectMap(id); } catch (e) { console.error(e); } };
+
+// «Показать на карте» из карточки предмета: оставляем только те слои,
+// где предмет реально может появиться, и фильтруем точки по предмету.
+function itemFocusBar() {
+  let bar = document.getElementById('itemFocusBar');
+  if (bar) return bar;
+  bar = document.createElement('div');
+  bar.id = 'itemFocusBar';
+  bar.className = 'focus-bar';
+  const filters = document.getElementById('filters');
+  if (filters && filters.parentElement) filters.parentElement.insertBefore(bar, filters);
+  return bar;
+}
+
+function resetItemFocus() {
+  S.itemFocus = null;
+  S.layersOn = Object.assign({}, DEFAULT_LAYERS);
+  const bar = document.getElementById('itemFocusBar');
+  if (bar) bar.remove();
+  buildFilters();
+  renderCanvas();
+  scheduleSaveLayers();
+}
+
+function applyItemFocus(itemId, kind, name) {
+  const map = S.maps[S.mapId];
+  const on = {};
+  for (const def of LAYER_DEFS) on[def.id] = false;
+  let exact = false;
+  if (kind === 'loose') {
+    on.looseLoot = true;
+    for (const c of (map && map.containers) || []) on['c_' + c.t] = false;
+  } else {
+    on.containers = true;
+    if (map) {
+      for (const c of map.containers || []) if (c.t === itemId) exact = true;
+      if (exact) for (const c of map.containers || []) on['c_' + c.t] = c.t === itemId;
+    }
+  }
+  S.layersOn = on;
+  S.itemFocus = { id: itemId, kind, name: name || '', exact };
+  buildFilters();
+  renderCanvas();
+
+  const pts = itemPointsOnMap(itemId, kind);
+  fitPoints(pts);
+
+  const bar = itemFocusBar();
+  bar.innerHTML = '';
+  const txt = document.createElement('div');
+  txt.className = 'focus-bar-text';
+  txt.textContent = (kind === 'loose' ? 'Свободный лут: ' : 'Контейнеры: ') + (name || itemId);
+  const sub = document.createElement('div');
+  sub.className = 'focus-bar-sub';
+  sub.textContent = kind === 'loose'
+    ? 'Точных точек на этой карте: ' + pts.length
+    : (exact ? 'Точных точек на этой карте: ' + pts.length : 'Точных точек по предмету источник не даёт — показаны контейнеры: ' + pts.length);
+  const btn = document.createElement('button');
+  btn.className = 'btn ghost small';
+  btn.textContent = 'Сбросить фильтр';
+  btn.onclick = resetItemFocus;
+  bar.appendChild(txt);
+  bar.appendChild(sub);
+  bar.appendChild(btn);
+}
+
+const ITEM_ICON_CACHE = new Map();
+
+// Иконка конкретного предмета для точек на карте (assets/items/*.webp).
+function itemIconFor(id) {
+  if (ITEM_ICON_CACHE.has(id)) return ITEM_ICON_CACHE.get(id);
+  ITEM_ICON_CACHE.set(id, null);
+  try {
+    window.api.standIcon(id).then((url) => {
+      if (!url) return;
+      const img = new Image();
+      img.onload = () => { ITEM_ICON_CACHE.set(id, img); renderCanvas(); };
+      img.src = url;
+    });
+  } catch {}
+  return null;
+}
+
+function itemPointsOnMap(itemId, kind) {
+  const m = S.maps[S.mapId];
+  if (!m) return [];
+  if (kind === 'loose') return (m.looseLoot || []).filter((c) => (c.items || []).includes(itemId));
+  return (m.containers || []).filter((c) => c.t === itemId);
+}
+
+// Подводим камеру к точкам предмета, чтобы они были видны сразу.
+function fitPoints(pts) {
+  if (!pts.length || !PROJ) return;
+  const { w, h } = viewportSize();
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (const pt of pts) {
+    const [u, v] = PROJ.toUV(pt.x, pt.z);
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  const pad = 120;
+  const spanU = Math.max(0.03, maxU - minU);
+  const spanV = Math.max(0.03, maxV - minV);
+  const scale = Math.min((w - pad * 2) / (spanU * PROJ.W), (h - pad * 2) / (spanV * PROJ.H));
+  S.view.scale = Math.max(0.05, Math.min(16, scale));
+  const cu = (minU + maxU) / 2, cv = (minV + maxV) / 2;
+  S.view.x = w / 2 - cu * PROJ.W * S.view.scale;
+  S.view.y = h / 2 - cv * PROJ.H * S.view.scale;
+  applyView();
+}
+
+window.showItemOnMap = async (mapId, itemId, kind, name) => {
+  try {
+    await selectMap(mapId);
+    applyItemFocus(itemId, kind, name);
+  } catch (e) {
+    console.error('showItemOnMap', e);
+  }
+};
+
+// Для проверок: состояние фокуса и число подходящих точек.
+window.mapFocusDebug = () => {
+  const m = S.maps[S.mapId];
+  const f = S.itemFocus;
+  let matching = 0;
+  if (m && f) {
+    if (f.kind === 'loose') matching = (m.looseLoot || []).filter((c) => (c.items || []).includes(f.id)).length;
+    else matching = (m.containers || []).filter((c) => !f.exact || c.t === f.id).length;
+  }
+  return { focus: f, map: S.mapId, layers: S.layersOn, matching, iconReady: !!(f && ITEM_ICON_CACHE.get(f.id)) };
+};
+
+// Проверочный помощник: экранные координаты метки задания.
+window.mapQuestHit = () => {
+  const h = (S.hits || []).find(x => x.taskId);
+  if (!h) return null;
+  const vp = el('viewport');
+  const rect = vp.getBoundingClientRect();
+  return { clientX: rect.left + h.x, clientY: rect.top + h.y, taskId: h.taskId, label: h.label };
+};

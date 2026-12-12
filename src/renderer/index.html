@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self'">
 <title>Tarkov Map Enhanced</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="stand.css">
 </head>
 <body>
 
@@ -18,6 +19,8 @@
         <span>by SuslikGT · <i id="appVersion">v1.0.0</i></span>
       </div>
     </div>
+
+    <button class="btn ghost" id="btnPanel" title="Скрыть левую панель">◧</button>
 
     <div class="map-picker">
       <label for="mapSelect">Карта</label>
@@ -35,8 +38,10 @@
       <span class="dot"></span><span id="statusText">Слежение выключено</span>
     </div>
 
+    <button class="btn ghost" id="btnRightPanel" title="Скрыть правую панель">◨</button>
     <button class="btn ghost" id="btnTree" title="Древо заданий">Древо</button>
     <button class="btn ghost" id="btnTasks" title="Задания">Задания</button>
+    <button class="btn ghost" id="btnStand" title="Информационная: предметы, цены, рецепты">Информационная</button>
     <button class="btn ghost" id="btnSettings" title="Настройки">Настройки</button>
   </header>
 
@@ -156,6 +161,16 @@
         <input type="number" id="setTrailMax" min="5" max="500" step="5">
       </label>
       <label class="field">
+        <span>Масштаб интерфейса</span>
+        <select id="setUiScale">
+          <option value="0.85">85% — компактно</option>
+          <option value="1">100% — обычный</option>
+          <option value="1.1">110%</option>
+          <option value="1.25">125% — крупнее</option>
+          <option value="1.5">150% — крупно</option>
+        </select>
+      </label>
+      <label class="field">
         <span>Показывать свободный лут (много точек)</span>
         <input type="checkbox" id="setLooseAll">
       </label>
@@ -194,6 +209,18 @@
         <div class="quality-actions">
           <button class="btn small" id="btnMapDownload">Скачать сейчас</button>
           <button class="btn ghost small" id="btnMapFolder">Открыть папку карт</button>
+        </div>
+      </div>
+
+      <div class="quality">
+        <div class="quality-title">Помощь и обратная связь</div>
+        <div class="help-links">
+          <button class="btn" id="btnReportBug">Сообщить о проблеме</button>
+          <button class="btn ghost" id="btnFeedback">Отзывы и предложения</button>
+        </div>
+        <div class="field-note">
+          Откроется страница программы на GitHub. Там можно описать ошибку, приложить скриншот
+          или предложить идею — без регистрации не получится, но это быстро.
         </div>
       </div>
 
@@ -260,9 +287,7 @@
       </div>
       <button class="btn ghost small" id="btnCloseTree">Закрыть</button>
     </div>
-    <div class="modal-body tree-body">
-      <div class="tree-wrap" id="treeBody"></div>
-    </div>
+    <div class="modal-body tree-body" id="treeBody"></div>
   </div>
 </div>
 
@@ -299,8 +324,43 @@
   </div>
 </div>
 
+<div class="stand" id="stand" hidden>
+  <header class="stand-head">
+    <div class="stand-title">
+      <span class="stand-logo" aria-hidden="true"></span>
+      <div><b>Информационная</b><i id="standMeta">предметы · цены · рецепты</i></div>
+    </div>
+    <nav class="stand-tabs" role="tablist">
+      <button class="stand-tab is-active" data-stab="items" role="tab">Предметы</button>
+      <button class="stand-tab" data-stab="prices" role="tab">Цены</button>
+      <button class="stand-tab" data-stab="crafts" role="tab">Рецепты</button>
+      <button class="stand-tab" data-stab="profit" role="tab">Окупаемость</button>
+    </nav>
+    <div class="stand-tools">
+      <div class="seg" id="standMode">
+        <button data-mode="pvp" class="on">PVP</button>
+        <button data-mode="pve">PVE</button>
+      </div>
+      <span class="stand-updated" id="standUpdated">цены: —</span>
+      <button class="btn ghost small" id="standRefresh">Обновить</button>
+      <button class="btn ghost small" id="standClose">Закрыть</button>
+    </div>
+  </header>
+  <div class="stand-body">
+    <aside class="stand-side">
+      <input type="search" id="standSearch" placeholder="Поиск: предмет, категория">
+      <div class="stand-side-head">Категории</div>
+      <div class="stand-filters" id="standFilters"></div>
+      <div class="stand-count" id="standCount"></div>
+    </aside>
+    <main class="stand-main" id="standMain"></main>
+    <aside class="stand-detail" id="standDetail" hidden></aside>
+  </div>
+</div>
+
 <script src="labels-ru.js"></script>
 <script src="exits-ru.js"></script>
 <script src="renderer.js"></script>
+<script src="stand.js"></script>
 </body>
 </html>

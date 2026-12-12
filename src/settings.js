@@ -20,6 +20,9 @@ const DEFAULTS = {
   showSpawns: false,
   showBosses: true,
   trailMax: 60,
+  uiScale: 1,
+  panelHidden: false,
+  rightPanelHidden: false,
   window: { width: 1480, height: 940 }
 };
 
@@ -41,6 +44,23 @@ function load() {
   const base = disk || JSON.parse(JSON.stringify(DEFAULTS));
   cache = Object.assign({}, DEFAULTS, base);
   cache.enabledCats = Object.assign({}, DEFAULTS.enabledCats, base.enabledCats || {});
+
+  // Миграция слоёв: «Показать на карте» раньше сохранял выключенные слои
+  // (containers:false и все типы c_*:false, плюс ключ "undefined") — из-за
+  // этого контейнеры полностью исчезали с карты при следующем запуске.
+  if (cache.layerOn && typeof cache.layerOn === 'object') {
+    const lo = Object.assign({}, cache.layerOn);
+    let dirty = false;
+    if ('undefined' in lo) { delete lo['undefined']; dirty = true; }
+    const hasCFalse = Object.keys(lo).some((k) => k.startsWith('c_') && lo[k] === false);
+    if (lo.containers === false || hasCFalse) {
+      for (const k of Object.keys(lo)) if (k.startsWith('c_')) delete lo[k];
+      lo.containers = true;
+      dirty = true;
+    }
+    cache.layerOn = lo;
+    if (dirty) save();
+  }
   return cache;
 }
 

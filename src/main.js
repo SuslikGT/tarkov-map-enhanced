@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -10,6 +10,8 @@ app.setName('tarkov-map-enhanced');
 
 const settings = require('./settings');
 const watcher = require('./screenshot-watcher');
+const stand = require('./stand');
+stand.register();
 
 let win = null;
 
@@ -44,11 +46,14 @@ function findScreenshotsDir() {
 }
 
 function createWindow() {
+  const wa = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(1480, Math.max(880, wa.width - 40));
+  const height = Math.min(940, Math.max(540, wa.height - 60));
   win = new BrowserWindow({
-    width: 1480,
-    height: 940,
-    minWidth: 1024,
-    minHeight: 680,
+    width,
+    height,
+    minWidth: Math.min(860, wa.width),
+    minHeight: Math.min(540, wa.height),
     backgroundColor: '#0d0f12',
     title: 'Tarkov Map Enhanced',
     icon: path.join(__dirname, '..', 'build', 'icon.ico'),
@@ -94,8 +99,14 @@ function createWindow() {
   }
 
   win.webContents.on('did-finish-load', () => {
+    win.webContents.setZoomFactor(clampUiScale(settings.get('uiScale')));
     win.webContents.send('screenshots:update', watcher.snapshot());
   });
+}
+
+function clampUiScale(v) {
+  const n = Number(v) || 1;
+  return Math.min(1.5, Math.max(0.85, n));
 }
 
 app.whenReady().then(() => {
@@ -144,6 +155,12 @@ ipcMain.handle('data:game', () => {
 ipcMain.handle('settings:get', (_e, key) => settings.get(key));
 ipcMain.handle('settings:all', () => settings.all());
 ipcMain.handle('settings:set', (_e, patch) => settings.setMany(patch));
+
+ipcMain.handle('app:setUiScale', (_e, scale) => {
+  const v = clampUiScale(scale);
+  if (win && !win.isDestroyed()) win.webContents.setZoomFactor(v);
+  return v;
+});
 
 ipcMain.handle('dialog:pickFolder', async () => {
   const res = await dialog.showOpenDialog(win, {

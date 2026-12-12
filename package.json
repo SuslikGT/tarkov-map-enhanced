@@ -1,7 +1,7 @@
 {
   "name": "tarkov-map-enhanced",
   "productName": "Tarkov Map Enhanced",
-  "version": "1.0.6",
+  "version": "1.0.9",
   "description": "Tarkov Map Enhanced by SuslikGT — живая карта Escape from Tarkov",
   "main": "src/main.js",
   "author": {
@@ -22,7 +22,11 @@
     "fetch:bosses": "node scripts/build-bosses.js",
     "version:bump": "node scripts/bump-version.js",
     "dist": "electron-builder --win --x64",
-    "release": "electron-builder --win --x64 --publish always"
+    "release": "electron-builder --win --x64 --publish always",
+    "fetch:stand": "node scripts/build-stand.js",
+    "fetch:icons": "node scripts/fetch-item-icons.js",
+    "audit:stand": "node tools/audit-stand.cjs",
+    "fix:rewards": "node scripts/fix-task-rewards.js"
   },
   "devDependencies": {
     "electron": "33.4.11",
@@ -43,7 +47,12 @@
       "data/maps-full.json",
       "package.json",
       "data/tasks-full.json",
-      "data/quest-tree.json"
+      "data/quest-tree.json",
+      "data/stand-items.json",
+      "data/stand-crafts.json",
+      "data/stand-barters.json",
+      "data/stand-find.json",
+      "data/stand-use.json"
     ],
     "asar": true,
     "win": {
@@ -86,5 +95,5 @@
       }
     ]
   },
-  "fixVersion": 15
+  "fixVersion": 25
 }

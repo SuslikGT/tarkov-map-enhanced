@@ -110,11 +110,24 @@ function firstContainerWord(normName) {
   }
 
   const fullRaw = await cached("tdev-maps-full.json", "https://json.tarkov.dev/regular/maps");
+  const tasksRaw = await cached("tdev-tasks.json", "https://json.tarkov.dev/regular/tasks");
+  const tasksRuRaw = await cached("tdev-tasks-ru2.json", "https://json.tarkov.dev/regular/tasks_ru");
+  const tradersRuRaw = await cached("tdev-traders-ru.json", "https://json.tarkov.dev/regular/traders_ru");
+  const tasks = JSON.parse(tasksRaw).data.tasks || {};
+  const tasksRu = JSON.parse(tasksRuRaw).data || {};
+  const tradersRu = JSON.parse(tradersRuRaw).data || {};
+  const itemsRuRaw = await cached("tdev-items-ru.json", "https://json.tarkov.dev/regular/items_ru");
+  const itemsRu = JSON.parse(itemsRuRaw).data || {};
   const apiMaps = Object.values(JSON.parse(fullRaw).data.maps);
   const apiByNorm = {};
   for (const m of apiMaps) apiByNorm[m.normalizedName] = m;
 
-  const out = { generatedAt: new Date().toISOString(), source: "tarkov.dev", maps: {} };
+  const out = { generatedAt: new Date().toISOString(), source: "tarkov.dev", maps: {}, quests: {}, transitNames: {} };
+  const idToNorm = {};
+  const normToRu = {};
+  for (const m of apiMaps) idToNorm[m.id] = m.normalizedName;
+  const normToId = {};
+  for (const spec of MAPS) { normToRu[spec.norm] = spec.ru; normToId[spec.norm] = spec.id; }
 
   for (const spec of MAPS) {
     const proj = projByNorm[spec.norm];
@@ -184,10 +197,14 @@ function firstContainerWord(normName) {
         x: round(e.position.x), y: round(e.position.y, 1), z: round(e.position.z),
         outline: (e.outline || []).map(p => [round(p.x), round(p.z)]),
         top: e.top != null ? round(e.top, 1) : null,
-        bottom: e.bottom != null ? round(e.bottom, 1) : null
+        bottom: e.bottom != null ? round(e.bottom, 1) : null,
+        switches: (e.switches || []).map(x => (x && x.id) || x).filter(Boolean),
+        switch: e.switch ? ((e.switch && e.switch.id) || e.switch) : null
       });
     }
     for (const t of api.transits || []) {
+      const targetNorm = idToNorm[t.map] || null;
+      if (targetNorm) out.transitNames[t.map] = normToRu[targetNorm] || targetNorm;
       entry.transits.push({
         id: t.id, map: t.map, x: round(t.position.x), y: round(t.position.y, 1), z: round(t.position.z),
         outline: (t.outline || []).map(p => [round(p.x), round(p.z)])
@@ -214,10 +231,24 @@ function firstContainerWord(normName) {
       });
     }
     for (const l of api.locks || []) {
-      entry.locks.push({ type: l.lockType, key: l.key, needsPower: !!l.needsPower, x: round(l.position.x), y: round(l.position.y, 1), z: round(l.position.z) });
+      entry.locks.push({
+        type: l.lockType, key: l.key, needsPower: !!l.needsPower,
+        keyName: l.key ? (itemsRu[l.key + ' Name'] || null) : null,
+        x: round(l.position.x), y: round(l.position.y, 1), z: round(l.position.z)
+      });
     }
     for (const s of api.switches || []) {
-      entry.switches.push({ id: s.id, name: s.name, type: s.switchType, x: round(s.position.x), y: round(s.position.y, 1), z: round(s.position.z) });
+      const labels = entry.labels || [];
+      let best = null, bestD = Infinity;
+      for (const lb of labels) {
+        const d = Math.hypot((lb.x || 0) - s.position.x, (lb.z || 0) - s.position.z);
+        if (d < bestD) { bestD = d; best = lb; }
+      }
+      entry.switches.push({
+        id: s.id, name: s.name, type: s.switchType,
+        place: best ? best.text : null,
+        x: round(s.position.x), y: round(s.position.y, 1), z: round(s.position.z)
+      });
     }
     for (const s of api.stationaryWeapons || []) {
       entry.stationaryWeapons.push({ id: s.stationaryWeapon, x: round(s.position.x), y: round(s.position.y, 1), z: round(s.position.z) });
@@ -231,6 +262,78 @@ function firstContainerWord(normName) {
       " | лут:", entry.containers.length, "| выходы:", entry.extracts.length, "| спавны:", entry.spawns.length,
       "| опасности:", entry.hazards.length, "| замки:", entry.locks.length, "| подписи:", entry.labels.length);
   }
+
+  // Карты-варианты используют ту же проекцию и геометрию (ночь на Заводе,
+  // обучалка и 21+ на Эпицентре, тёмная Лаборатория). Их точки добавляем в
+  // базовую карту, иначе сотни точек лута просто теряются.
+  const VARIANTS = [
+    { norm: 'night-factory', into: 'factory' },
+    { norm: 'ground-zero-21', into: 'groundzero' },
+    { norm: 'ground-zero-tutorial', into: 'groundzero' },
+    { norm: 'the-lab-dark', into: 'lab' }
+  ];
+  const sig = (o) => JSON.stringify(o);
+  for (const v of VARIANTS) {
+    const api = apiByNorm[v.norm];
+    const entry = out.maps[v.into];
+    if (!api || !entry) { console.log('вариант', v.norm, ': нет данных, пропуск'); continue; }
+    const seen = new Set(entry.containers.map(sig));
+    let added = 0;
+    for (const c of api.lootLoose || []) {
+      entry.looseLoot.push({ x: round(c.position.x), y: round(c.position.y, 1), z: round(c.position.z), items: c.items || [] });
+      added++;
+    }
+    for (const c of api.lootContainers || []) {
+      const item = { t: c.lootContainer, x: round(c.position.x), y: round(c.position.y, 1), z: round(c.position.z) };
+      if (seen.has(sig(item))) continue;
+      seen.add(sig(item));
+      entry.containers.push(item);
+      added++;
+    }
+    const pushUnique = (arr, keyFn, obj) => {
+      const set = new Set(arr.map(keyFn));
+      if (set.has(keyFn(obj))) return false;
+      arr.push(obj);
+      return true;
+    };
+    for (const e of api.extracts || []) {
+      const obj = { id: e.id, name: e.name, faction: e.faction || 'shared', x: round(e.position.x), y: round(e.position.y, 1), z: round(e.position.z), outline: (e.outline || []).map(p2 => [round(p2.x), round(p2.z)]), top: e.top != null ? round(e.top, 1) : null, bottom: e.bottom != null ? round(e.bottom, 1) : null };
+      if (pushUnique(entry.extracts, (o) => o.id + '|' + o.x + '|' + o.z, obj)) added++;
+    }
+    for (const s2 of api.spawns || []) {
+      const obj = { x: round(s2.position.x), y: round(s2.position.y, 1), z: round(s2.position.z), cats: s2.categories || [], sides: s2.sides || [] };
+      if (pushUnique(entry.spawns, (o) => o.x + '|' + o.z + '|' + (o.cats || []).join(','), obj)) added++;
+    }
+    for (const h of api.hazards || []) {
+      const obj = { type: h.hazardType, name: h.name, x: round(h.position.x), y: round(h.position.y, 1), z: round(h.position.z), outline: (h.outline || []).map(p2 => [round(p2.x), round(p2.z)]) };
+      if (pushUnique(entry.hazards, (o) => o.type + '|' + o.x + '|' + o.z, obj)) added++;
+    }
+    console.log('вариант', v.norm, '→', v.into, ':', added, 'точек');
+  }
+
+  // Зоны заданий: карточки целей с координатами по картам
+  for (const tid of Object.keys(tasks)) {
+    const t = tasks[tid];
+    const tName = tasksRu[tid + ' name'] || t.normalizedName || tid;
+    const trader = t.trader ? (tradersRu[t.trader + ' Nickname'] || '') : '';
+    for (const o of t.objectives || []) {
+      const zones = o.zones || [];
+      for (const z of zones) {
+        const norm = idToNorm[z.map];
+        if (!norm) continue;
+        const appId = normToId[norm] || norm;
+        const bucket = (out.quests[appId] = out.quests[appId] || {});
+        const rec = (bucket[o.id] = bucket[o.id] || {
+          id: tid, name: tName, trader, level: t.minPlayerLevel || 0, type: o.type || '', points: []
+        });
+        rec.points.push({
+          x: round(z.position.x), y: round(z.position.y, 1), z: round(z.position.z),
+          outline: (z.outline || []).map(pt => [round(pt.x), round(pt.z)])
+        });
+      }
+    }
+  }
+  console.log('заданий с зонами на картах:', Object.keys(out.quests).length, 'карт');
 
   // иконки: проверяем, что файлы на месте
   const markerDir = path.join(ROOT, "assets", "markers");

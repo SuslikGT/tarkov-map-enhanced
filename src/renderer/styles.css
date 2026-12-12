@@ -377,6 +377,7 @@ select:focus { border-color: var(--accent); }
 .modal[hidden] { display: none; }
 .modal-card {
   width: 440px; max-width: 92vw;
+  max-height: 88vh; display: flex; flex-direction: column;
   background: var(--bg-2); border: 1px solid var(--line);
   border-radius: 14px; box-shadow: var(--shadow); overflow: hidden;
 }
@@ -385,7 +386,7 @@ select:focus { border-color: var(--accent); }
   padding: 16px 18px; border-bottom: 1px solid var(--line-soft);
 }
 .modal-head h3 { font-size: 14px; font-weight: 600; }
-.modal-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.modal-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; min-height: 0; }
 
 .field {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -529,9 +530,18 @@ select:focus { border-color: var(--accent); }
 
 
 /* ---------- древо заданий (граф) ---------- */
-.tree-modal-card { width: min(1560px, 96vw); height: min(900px, 90vh); max-height: 90vh; }
-.tree-body { overflow: auto; min-height: 0; padding: 0; }
-.tree-canvas { display: flex; flex-direction: column; gap: 20px; padding: 10px 14px 28px; }
+.tree-modal-card {
+  width: min(1560px, 96vw); height: min(900px, 88vh); max-height: 88vh;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.tree-body {
+  flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0; display: block;
+  cursor: grab;
+}
+.tree-canvas {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 26px;
+  padding: 10px 14px 30px; width: max-content;
+}
 
 .tree-section { position: relative; }
 .tree-section-head {
@@ -546,21 +556,19 @@ select:focus { border-color: var(--accent); }
 
 .tree-graph { position: relative; margin-top: 6px; }
 .tree-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-.tree-link { fill: none; stroke: rgba(205, 195, 165, .48); stroke-width: 1.4; }
+.tree-link { fill: none; stroke: rgba(215, 205, 175, .45); stroke-width: 1; }
 
 .tree-card {
-  position: absolute; width: 216px; height: 34px;
-  display: flex; align-items: center; gap: 7px; padding: 0 9px;
-  background: #14181c; border: 1px solid rgba(255, 255, 255, .16);
-  border-radius: 6px; color: var(--txt); font: inherit; font-size: 11px;
-  text-align: left; cursor: pointer; overflow: hidden;
-  transition: border-color .15s ease, background .15s ease, transform .15s ease;
+  position: absolute; width: 46px; height: 26px; padding: 0;
+  background: #0d1114; border: 1px solid rgba(255, 255, 255, .25);
+  border-radius: 4px; cursor: pointer; overflow: hidden;
+  transition: border-color .12s ease, transform .12s ease;
 }
 .tree-card:hover { border-color: var(--accent); background: #1b2127; z-index: 2; transform: translateY(-1px); }
 .tree-card.done { border-color: #4f8a55; background: rgba(79, 138, 85, .14); }
-.tree-card.done .tree-card-name { text-decoration: line-through; opacity: .6; }
+.tree-card.done .tree-card-name { display: none; }
 .tree-card.dim { opacity: .3; }
-.tree-card-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.tree-card-dot { display: none; }
 .tree-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tree-zoom { display: flex; gap: 4px; }
@@ -597,3 +605,111 @@ select:focus { border-color: var(--accent); }
   max-width: 94vw; max-height: 92vh; object-fit: contain;
   border-radius: 8px; box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
 }
+
+.tree-card-thumb {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  background: #0b0d10;
+}
+.tree-card-thumb.empty { opacity: .25; }
+.tree-card-name {
+  flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; white-space: normal; line-height: 1.25;
+}
+.tree-card-dot {
+  position: absolute; right: 6px; top: 6px;
+  width: 6px; height: 6px; border-radius: 50%;
+}
+
+.tree-body.panning { cursor: grabbing; user-select: none; }
+.tree-body.panning .tree-card { pointer-events: none; }
+
+/* при сильном отдалении превью не рисуем — так древо не тормозит */
+.tree-canvas.low-detail .tree-card-thumb { display: block; }
+.tree-canvas.low-detail .tree-card {
+  background: #1b222a;
+  border-color: rgba(210, 200, 170, .45);
+  transition: none;
+}
+.tree-canvas.low-detail .tree-link { stroke-width: .8; }
+.tree-canvas.tiny .tree-card { border-radius: 2px; }
+.tree-canvas.tiny .tree-link { stroke: rgba(215, 205, 175, .3); }
+.tree-section { contain: layout style; }
+
+/* скрытие левой панели */
+body.left-hidden .panel.left { display: none; }
+/* скрытие правой панели с маршрутом */
+body.right-hidden .panel.right { display: none; }
+
+
+/* Адаптив шапки: на узких и низких экранах второстепенное убирается, кнопки не уезжают */
+.map-picker select { max-width: 220px; }
+.brand-text { min-width: 0; }
+.brand-text b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 1280px) {
+  .topbar { gap: 12px; }
+  .status { max-width: 190px; overflow: hidden; }
+  #statusText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 1150px) {
+  .status { display: none; }
+  .topbar { gap: 10px; padding: 0 12px; }
+  .brand-text span { display: none; }
+  .map-picker label, .floor-picker label { display: none; }
+  .map-picker select { max-width: 180px; }
+  .btn { padding: 6px 10px; font-size: 12px; }
+}
+@media (max-width: 960px) {
+  .brand-text b { display: none; }
+  .brand { gap: 6px; }
+  .map-picker select { max-width: 150px; }
+  .btn { padding: 6px 8px; font-size: 11.5px; }
+  .floor-picker { gap: 5px; }
+}
+@media (max-height: 720px) {
+  .topbar { height: 48px; }
+  .brand-text b { font-size: 12.5px; }
+}
+@media (max-height: 620px) {
+  .topbar { height: 44px; }
+  .brand-text span { display: none; }
+}
+
+
+/* ползунок прокрутки в модалках и длинных списках */
+.modal-body, .tasks-list, .td-guide, .history, .tree-body, .task-details-body {
+  scrollbar-width: thin;
+  scrollbar-color: #4b5865 transparent;
+}
+.modal-body::-webkit-scrollbar,
+.tasks-list::-webkit-scrollbar,
+.td-guide::-webkit-scrollbar,
+.history::-webkit-scrollbar,
+.tree-body::-webkit-scrollbar,
+.task-details-body::-webkit-scrollbar { width: 12px; height: 12px; }
+.modal-body::-webkit-scrollbar-track,
+.tasks-list::-webkit-scrollbar-track,
+.td-guide::-webkit-scrollbar-track,
+.history::-webkit-scrollbar-track,
+.tree-body::-webkit-scrollbar-track,
+.task-details-body::-webkit-scrollbar-track { background: rgba(255,255,255,.03); }
+.modal-body::-webkit-scrollbar-thumb,
+.tasks-list::-webkit-scrollbar-thumb,
+.td-guide::-webkit-scrollbar-thumb,
+.history::-webkit-scrollbar-thumb,
+.tree-body::-webkit-scrollbar-thumb,
+.task-details-body::-webkit-scrollbar-thumb {
+  background: #45525e; border-radius: 6px;
+  border: 3px solid transparent; background-clip: content-box;
+}
+.modal-body::-webkit-scrollbar-thumb:hover,
+.tasks-list::-webkit-scrollbar-thumb:hover,
+.td-guide::-webkit-scrollbar-thumb:hover,
+.history::-webkit-scrollbar-thumb:hover,
+.tree-body::-webkit-scrollbar-thumb:hover,
+.task-details-body::-webkit-scrollbar-thumb:hover { background: #5b6b79; background-clip: content-box; }
+
+
+/* помощь и обратная связь */
+.help-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.help-links .btn { flex: 1 1 auto; min-width: 160px; }
