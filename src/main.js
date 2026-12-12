@@ -384,10 +384,22 @@ ipcMain.handle('app:installUpdate', async (_e, file) => {
       };
     }
     if (/\.exe$/i.test(file) && IS_INSTALLED) {
+      // Установщик нельзя запускать, пока работает приложение: NSIS решит,
+      // что программа открыта, и покажет ошибку. Ждём завершения процесса.
       const { spawn } = require('child_process');
-      spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
-      setTimeout(() => app.quit(), 800);
-      return { ok: true, kind: 'installer', message: 'Запущен установщик обновления' };
+      const q = s => "'" + String(s).replace(/'/g, "''") + "'";
+      const ps = path.join(app.getPath('temp'), 'tme-install-update.ps1');
+      const bat = path.join(app.getPath('temp'), 'tme-install-update.cmd');
+      fs.writeFileSync(ps, [
+        '$ErrorActionPreference = "SilentlyContinue"',
+        'Wait-Process -Id ' + process.pid,
+        'Start-Sleep -Milliseconds 900',
+        'Start-Process -FilePath ' + q(file)
+      ].join('\r\n'), 'utf8');
+      fs.writeFileSync(bat, 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + ps + '"', 'utf8');
+      spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      setTimeout(() => app.quit(), 200);
+      return { ok: true, kind: 'installer', message: 'Установщик запустится после закрытия программы' };
     }
     shell.showItemInFolder(file);
     return { ok: true, kind: 'file', message: 'Файл скачан в папку загрузок' };
@@ -500,16 +512,27 @@ async function autoUpdateTick() {
   await new Promise(r => setTimeout(r, 4000));
 
   // Подменяем app.asar после выхода программы и запускаем её снова.
+  // Ждём именно завершения нашего процесса: фиксированная пауза не гарантирует,
+  // что Windows отпустит файл, а антивирус может держать его ещё несколько секунд.
   const appDir = path.dirname(process.execPath);
   const dest = path.join(appDir, 'resources', 'app.asar');
+  const log = path.join(dir, 'selfupdate.log');
+  const q = s => "'" + String(s).replace(/'/g, "''") + "'";
+  const ps = path.join(app.getPath('temp'), 'tme-selfupdate.ps1');
   const bat = path.join(app.getPath('temp'), 'tme-selfupdate.cmd');
-  fs.writeFileSync(bat, [
-    '@echo off',
-    'timeout /t 3 /nobreak >nul',
-    'copy /Y "' + asarNew + '" "' + dest + '" >nul',
-    'timeout /t 1 /nobreak >nul',
-    'start "" "' + process.execPath + '"'
+  fs.writeFileSync(ps, [
+    '$ErrorActionPreference = "SilentlyContinue"',
+    'Wait-Process -Id ' + process.pid,
+    'Start-Sleep -Milliseconds 900',
+    '$ok = $false',
+    'for ($i = 0; $i -lt 90; $i++) {',
+    '  try { Copy-Item -LiteralPath ' + q(asarNew) + ' -Destination ' + q(dest) + ' -Force -ErrorAction Stop; $ok = $true; break }',
+    '  catch { Start-Sleep -Seconds 1 }',
+    '}',
+    'Add-Content -LiteralPath ' + q(log) + ' -Value ((Get-Date).ToString("s") + " updated=" + $ok)',
+    'Start-Process -FilePath ' + q(process.execPath)
   ].join('\r\n'), 'utf8');
+  fs.writeFileSync(bat, 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + ps + '"', 'utf8');
   const { spawn } = require('child_process');
   spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   app.quit();

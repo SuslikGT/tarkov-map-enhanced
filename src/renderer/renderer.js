@@ -939,12 +939,16 @@ function centerOn(uvx, uvy) {
 }
 
 function updateRotUI() {
-  const b = el('zRot');
-  if (!b) return;
   const deg = ((S.rot || 0) % 4) * 90;
-  b.textContent = '⟳' + (deg ? ' ' + deg + '°' : '');
-  b.title = 'Повернуть карту на 90° (сейчас ' + deg + '°) · R';
-  b.setAttribute('aria-pressed', S.rot ? 'true' : 'false');
+  for (const id of ['zRot', 'zRotL']) {
+    const b = el(id);
+    if (!b) continue;
+    b.textContent = id === 'zRot' ? '⟳' : '⟲';
+    b.title = (id === 'zRot'
+      ? 'Повернуть карту на 90° по часовой (R)'
+      : 'Повернуть карту на 90° против часовой (Shift+R)') + (deg ? ' · сейчас ' + deg + '°' : '');
+    b.setAttribute('aria-pressed', S.rot ? 'true' : 'false');
+  }
 }
 
 function rotateBy(step) {
@@ -2489,6 +2493,7 @@ function bindUI() {
   el('zOut').onclick = () => zoomBy(1 / 1.35);
   el('zFit').onclick = () => { fitView(); };
   if (el('zRot')) el('zRot').onclick = () => rotateBy(1);
+  if (el('zRotL')) el('zRotL').onclick = () => rotateBy(-1);
   el('zFollow').onclick = () => {
     S.follow = !S.follow;
     el('zFollow').setAttribute('aria-pressed', String(S.follow));
