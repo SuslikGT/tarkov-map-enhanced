@@ -661,20 +661,23 @@ function layersAt(x, z) {
   return out;
 }
 
-// Слой точки: сначала точная зона этажа, затем ближайший диапазон высот.
-// Возвращает null, если точка не относится ни к одному верхнему этажу.
+// Слой точки: только по зонам этажей. Высота лишь разводит перекрывающиеся
+// зоны. Объекты вне зон верхних этажей всегда остаются на основной карте.
 function layerForPoint(x, y, z) {
-  const exact = layerOf(x, y, z);
-  if (exact) return exact;
-  if (y == null || !S.floorHeights) return null;
+  if (!S.floorZones) return null;
   let best = null, bestD = Infinity;
-  for (const layer in S.floorHeights) {
-    for (const h of S.floorHeights[layer]) {
-      const d = y < h[0] ? h[0] - y : y > h[1] ? y - h[1] : 0;
+  for (const layer in S.floorZones) {
+    for (const block of S.floorZones[layer]) {
+      const inZone = block.zones.some(zn => x >= zn.minx && x <= zn.maxx && z >= zn.minz && z <= zn.maxz);
+      if (!inZone) continue;
+      let d = 0;
+      if (y != null && block.height && block.height.length === 2) {
+        d = y < block.height[0] ? block.height[0] - y : y > block.height[1] ? y - block.height[1] : 0;
+      }
       if (d < bestD) { bestD = d; best = layer; }
     }
   }
-  return best && bestD <= 1.5 ? best : null;
+  return best;
 }
 
 function buildFloorPicker(map) {
@@ -691,7 +694,31 @@ function buildFloorPicker(map) {
   }
 
   const svg = el('mapLayer').querySelector('svg');
-  S.floors = groups.filter(g => svg.querySelector('#' + CSS.escape(g.id)));
+  const mainGroup = svg.querySelector('#' + CSS.escape(mainLayer));
+  const mainMarkup = mainGroup ? mainGroup.innerHTML.replace(/\s+/g, '') : '';
+  const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+  const mapW = vb[2] || 1000, mapH = vb[3] || 1000;
+  const mapArea = mapW * mapH;
+
+  // Оставляем только слои, которые реально отличаются от основной карты:
+  // пустые группы, точные копии основного слоя и мелкие обрубки (меньше 1%
+  // площади карты) не получают отдельной кнопки этажа.
+  S.floors = groups.filter(g => {
+    const node = svg.querySelector('#' + CSS.escape(g.id));
+    if (!node) return false;
+    if (g.id === mainLayer) return true;
+    const markup = node.innerHTML.replace(/\s+/g, '');
+    if (!markup) return false;
+    if (mainMarkup && markup === mainMarkup) return false;
+    const draw = node.querySelectorAll('path, polygon, polyline, rect, circle, ellipse, image, text, line, use').length;
+    if (!draw) return false;
+    try {
+      const bb = node.getBBox();
+      if (bb.width < 0.5 || bb.height < 0.5) return false;
+      if (bb.width * bb.height < mapArea * 0.01) return false;
+    } catch { /* без геометрии — оставить */ }
+    return true;
+  });
 
   if (!S.floors.length) S.floors = [{ id: mainLayer, name: 'Основной' }];
   S.floor = 0;
@@ -1215,16 +1242,10 @@ function renderCanvas() {
   // объект с высотой: слой по высоте и горизонтальной зоне;
   // объект без высоты (зоны, подписи): показываем, если слой выбран и он
   // не относится явно к другому этажу
-  const onFloor = (x, z, y) => {
-    if (!activeLayer) return true;
-    if (y == null) {
-      const here = layersAt(x, z);
-      if (!here.size) return activeLayer === baseLayer;
-      return here.has(activeLayer);
-    }
-    const l = layerForPoint(x, y, z) || baseLayer;
-    return l === activeLayer;
-  };
+  // Этажи меняют только рисунок плана. Надёжной привязки каждой метки
+  // к этажу в данных нет (зоны этажей грубые), поэтому метки не скрываем:
+  // на любом этаже видны все метки карты, как на основном виде.
+  const onFloor = () => true;
 
   // Размер значка постоянный на экране, как на tarkov.dev: карта
   // приближается, а иконки не растягиваются и не мылятся.
