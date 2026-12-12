@@ -447,7 +447,7 @@ async function ttSync(manual) {
 
 function updateScannerStateFromSettings() {
   if (!el('scannerState')) return;
-  if (S.settings && S.settings.scannerEnabled) setScannerState('Сканер включён: F8 — цена, F9 — сброс', 'ok');
+  if (S.settings && S.settings.scannerEnabled) setScannerState('Сканер включён: F8 — оверлей, F9 — сброс', 'ok');
   else setScannerState('Сканер выключен', '');
 }
 
@@ -459,7 +459,12 @@ function setScannerState(text, cls) {
 }
 
 async function scannerTest() {
-  setScannerState('Сканирую область у курсора…', 'work');
+  let st = null;
+  try { st = await window.api.scannerStatus(); } catch {}
+  const g = (st && st.game) || {};
+  const gameInfo = g.running ? (g.foreground ? 'игра в фокусе' : 'игра запущена, но не в фокусе') : 'игра не запущена';
+  if (st && !st.overlayOn) { try { await window.api.scannerToggle(); } catch {} }
+  setScannerState('Сканирую… (' + gameInfo + ')', 'work');
   const r = await window.api.scannerScan();
   if (!r || !r.ok) { setScannerState('Ошибка: ' + ((r && r.error) || 'нет связи'), 'err'); return; }
   if (!r.matched) { setScannerState('Предмет не распознан. Наведите курсор на предмет в игре.', 'err'); return; }
@@ -2685,7 +2690,7 @@ function bindUI() {
     S.settings.scannerEnabled = e.target.checked;
     window.api.settingsSet({ scannerEnabled: e.target.checked });
     await window.api.scannerSetEnabled(e.target.checked);
-    setScannerState(e.target.checked ? 'Сканер включён: F8 — цена, F9 — сброс' : 'Сканер выключен', e.target.checked ? 'ok' : '');
+    setScannerState(e.target.checked ? 'Сканер включён: F8 — оверлей, F9 — сброс' : 'Сканер выключен', e.target.checked ? 'ok' : '');
   };
   if (el('setScannerHover')) el('setScannerHover').onchange = e => {
     S.settings.scannerHover = e.target.checked;

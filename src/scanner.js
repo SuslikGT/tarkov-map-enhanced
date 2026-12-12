@@ -1,33 +1,40 @@
 'use strict';
 
 // Сканер цен: снимок области у курсора, OCR, поиск предмета по названию,
-// оверлей с ценой и накопительной суммой.
-// Режимы: F8 — добавить предмет к сумме, F9 — сбросить;
-// при включённом «сканировать при наведении» цена показывается сама,
-// когда курсор замирает над предметом. Память игры не читается.
+// оверлей с ценой и суммой найденных предметов.
+// F8 — включить/выключить оверлей, F9 — сбросить сумму.
+// Работает только по пикселям экрана и не читает память игры.
 
 const { app, BrowserWindow, screen, desktopCapturer, globalShortcut, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 
 let settingsRef = null;
 let mainWindow = null;
 let overlay = null;
 let overlayReady = false;
+let busyWin = null;
+let busyReady = false;
 let workerPromise = null;
 let busy = false;
 let enabled = false;
+let overlayOn = false;
 let total = 0;
 let count = 0;
 let lastMatch = null;
 let lastText = '';
 let lastScanAt = 0;
+let lastDetected = null;
 let hideTimer = null;
 
 let hoverTimer = null;
 let hoverLast = null;
 let hoverStillSince = 0;
 let lastAutoAt = 0;
+
+let gameCache = { at: 0, running: false };
+let fgCache = { at: 0, value: false };
 
 const LANGS = [
   ['rus', path.join(__dirname, '..', 'node_modules', '@tesseract.js-data', 'rus', '4.0.0', 'rus.traineddata.gz')],
@@ -98,16 +105,54 @@ async function getWorker() {
     workerPromise = createWorker(['rus', 'eng'], 1, {
       langPath: langPath(),
       cachePath: path.join(app.getPath('userData'), 'tessdata')
+    }).then(async (w) => {
+      try { await w.setParameters({ tessedit_pageseg_mode: '6' }); } catch {}
+      return w;
     }).catch(err => { workerPromise = null; throw err; });
   }
   return workerPromise;
+}
+
+function gameRunning() {
+  const now = Date.now();
+  if (now - gameCache.at < 2000) return gameCache.running;
+  let running = false;
+  try {
+    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq EscapeFromTarkov.exe', '/FO', 'CSV', '/NH'], {
+      windowsHide: true,
+      timeout: 3000
+    }).toString();
+    running = /EscapeFromTarkov\.exe/i.test(out);
+  } catch { running = false; }
+  gameCache = { at: now, running };
+  return running;
+}
+
+function gameForeground() {
+  const now = Date.now();
+  if (now - fgCache.at < 1500) return fgCache.value;
+  fgCache = { at: now, value: false };
+  if (!gameRunning()) return false;
+  try {
+    const ps = [
+      "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);';",
+      '$h=[W.U]::GetForegroundWindow();',
+      '$p=0;',
+      '[W.U]::GetWindowThreadProcessId($h,[ref]$p) | Out-Null;',
+      '$g=(Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue | Select-Object -First 1);',
+      "if($g -and $g.Id -eq $p){'1'}else{'0'}"
+    ].join(' ');
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 4000 }).toString().trim();
+    fgCache = { at: now, value: out === '1' };
+  } catch { fgCache = { at: now, value: false }; }
+  return fgCache.value;
 }
 
 function ensureOverlay() {
   if (overlay && !overlay.isDestroyed()) return overlay;
   overlay = new BrowserWindow({
     width: 380,
-    height: 170,
+    height: 150,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -128,6 +173,44 @@ function ensureOverlay() {
   overlay.webContents.on('did-finish-load', () => { overlayReady = true; });
   overlay.loadFile(path.join(__dirname, 'scanner-overlay.html'));
   return overlay;
+}
+
+function ensureBusy() {
+  if (busyWin && !busyWin.isDestroyed()) return busyWin;
+  busyWin = new BrowserWindow({
+    width: 30,
+    height: 30,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    focusable: false,
+    resizable: false,
+    movable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'scanner-overlay-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  busyWin.setIgnoreMouseEvents(true);
+  busyWin.setAlwaysOnTop(true, 'screen-saver');
+  busyWin.webContents.on('did-finish-load', () => { busyReady = true; });
+  busyWin.loadFile(path.join(__dirname, 'scanner-busy.html'));
+  return busyWin;
+}
+
+function showBusy() {
+  const w = ensureBusy();
+  const cur = screen.getCursorScreenPoint();
+  w.setPosition(cur.x + 18, cur.y + 18, false);
+  if (!w.isVisible()) w.showInactive();
+}
+
+function hideBusy() {
+  if (busyWin && !busyWin.isDestroyed()) busyWin.hide();
 }
 
 function showOverlay(payload, sticky) {
@@ -170,15 +253,14 @@ async function captureAroundCursor() {
   if (!src || !src.thumbnail || src.thumbnail.isEmpty()) throw new Error('Не удалось снять экран');
   const img = src.thumbnail;
   const size = img.getSize();
-  const cw = Math.min(1100, size.width);
-  const ch = Math.min(520, size.height);
+  const cw = Math.min(820, size.width);
+  const ch = Math.min(360, size.height);
   const px = Math.round((cur.x - disp.bounds.x) * (size.width / disp.size.width));
   const py = Math.round((cur.y - disp.bounds.y) * (size.height / disp.size.height));
   const x = Math.max(0, Math.min(size.width - cw, px - Math.round(cw / 2)));
   const y = Math.max(0, Math.min(size.height - ch, py - Math.round(ch / 2)));
   const cropped = img.crop({ x, y, width: cw, height: ch });
 
-  // Заблокированная/невидимая сессия отдаёт полностью чёрный кадр.
   try {
     const bmp = cropped.toBitmap();
     let lit = 0;
@@ -189,9 +271,10 @@ async function captureAroundCursor() {
   } catch (e) {
     if (/Экран пуст/.test(e.message)) throw e;
   }
-  // мелкий текст тултипа распознаётся заметно лучше после увеличения
+
+  // лёгкое увеличение помогает мелкому тексту тултипа
   const cs = cropped.getSize();
-  return cropped.resize({ width: Math.round(cs.width * 2), height: Math.round(cs.height * 2), quality: 'best' });
+  return cropped.resize({ width: Math.round(cs.width * 1.4), height: Math.round(cs.height * 1.4), quality: 'best' });
 }
 
 async function recognize(img) {
@@ -200,9 +283,6 @@ async function recognize(img) {
   return data.text || '';
 }
 
-// Сопоставление строк OCR с названиями предметов: похожесть биграмм + покрытие
-// слов. Нужен явный отрыв от второго кандидата, иначе лучше не показывать
-// ничего, чем чужой предмет.
 function matchText(text) {
   const all = loadItems();
   const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 4);
@@ -244,17 +324,29 @@ function priceOf(item) {
 }
 
 function scanStatus() {
-  return { enabled, busy, total, count, lastMatch, hover: hoverTimer != null, lastText: String(lastText || '').replace(/\s+/g, ' ').slice(0, 160), lastScanAt };
+  return {
+    enabled,
+    overlayOn,
+    busy,
+    total,
+    count,
+    lastMatch,
+    game: { running: gameRunning(), foreground: gameForeground() },
+    hover: hoverTimer != null,
+    lastText: String(lastText || '').replace(/\s+/g, ' ').slice(0, 120),
+    lastScanAt
+  };
 }
 
 async function scan(opts) {
   const silent = !!(opts && opts.silent);
-  const accumulate = !!(opts && opts.accumulate);
   if (!enabled) return { ok: false, error: 'Сканер выключен' };
+  if (!overlayOn) return { ok: false, error: 'Оверлей выключен (F8)' };
   if (busy) return { ok: false, error: 'Сканирование уже идёт' };
   busy = true;
   try {
     if (!silent) showOverlay({ state: 'scan' }, true);
+    showBusy();
     const img = await captureAroundCursor();
     const text = await recognize(img);
     lastText = text;
@@ -265,8 +357,18 @@ async function scan(opts) {
       return { ok: true, matched: false, chars: text.length };
     }
     const price = priceOf(item);
-    if (accumulate && price != null) { total += price; count += 1; }
-    lastMatch = { name: item.name, price, at: Date.now() };
+    const cur = screen.getCursorScreenPoint();
+    const now = Date.now();
+    const repeat = lastDetected
+      && lastDetected.id === item.id
+      && now - lastDetected.at < 4000
+      && Math.hypot(cur.x - lastDetected.x, cur.y - lastDetected.y) < 30;
+    if (!repeat && price != null) {
+      total += price;
+      count += 1;
+      lastDetected = { id: item.id, at: now, x: cur.x, y: cur.y };
+    }
+    lastMatch = { name: item.name, price, at: now };
     showOverlay({
       state: 'item',
       name: item.name,
@@ -283,12 +385,14 @@ async function scan(opts) {
     return { ok: false, error: e.message };
   } finally {
     busy = false;
+    hideBusy();
   }
 }
 
 function clearSum() {
   total = 0;
   count = 0;
+  lastDetected = null;
   showOverlay({ state: 'cleared' });
 }
 
@@ -299,8 +403,10 @@ function pointInWindow(p, win) {
 }
 
 function hoverTick() {
-  if (!enabled || busy) return;
+  if (!enabled || !overlayOn || busy) return;
   if (!settingsRef || settingsRef.get('scannerHover') === false) return;
+  if (!gameRunning()) return;
+  if (!gameForeground()) return;
   const p = screen.getCursorScreenPoint();
   const now = Date.now();
   if (!hoverLast || Math.hypot(p.x - hoverLast.x, p.y - hoverLast.y) > 3) {
@@ -308,31 +414,42 @@ function hoverTick() {
     hoverStillSince = now;
     return;
   }
-  if (now - hoverStillSince < 650) return;
-  if (now - lastAutoAt < 1400) return;
-  // Пропускаем только когда курсор над нашим активным окном; если окно
-  // просто развёрнуто на фоне, сканирование работает.
+  if (now - hoverStillSince < 450) return;
+  if (now - lastAutoAt < 900) return;
   if (mainWindow && mainWindow.isFocused() && pointInWindow(p, mainWindow)) return;
   lastAutoAt = now;
-  scan({ silent: true, accumulate: false });
+  scan({ silent: true });
 }
 
 function startHover() {
   if (hoverTimer) return;
   hoverLast = null;
   hoverStillSince = 0;
-  hoverTimer = setInterval(hoverTick, 400);
+  hoverTimer = setInterval(hoverTick, 250);
 }
 
 function stopHover() {
   if (hoverTimer) { clearInterval(hoverTimer); hoverTimer = null; }
 }
 
+function toggleOverlay() {
+  overlayOn = !overlayOn;
+  if (overlayOn) {
+    ensureOverlay();
+    getWorker().catch(() => {});
+  } else {
+    hideOverlay();
+    hideBusy();
+  }
+  return { overlayOn };
+}
+
 function setEnabled(value) {
   enabled = !!value;
   globalShortcut.unregisterAll();
   if (enabled) {
-    try { globalShortcut.register('F8', () => { scan({ accumulate: true }); }); } catch {}
+    overlayOn = false;
+    try { globalShortcut.register('F8', () => { toggleOverlay(); }); } catch {}
     try { globalShortcut.register('F9', () => { clearSum(); }); } catch {}
     ensureOverlay();
     getWorker().catch(() => {});
@@ -340,14 +457,17 @@ function setEnabled(value) {
   } else {
     stopHover();
     hideOverlay();
+    hideBusy();
+    overlayOn = false;
   }
-  return { enabled };
+  return { enabled, overlayOn };
 }
 
 function init(settings, win) {
   settingsRef = settings;
   mainWindow = win || null;
   ipcMain.handle('scanner:set-enabled', (_e, value) => setEnabled(value));
+  ipcMain.handle('scanner:toggle', () => toggleOverlay());
   ipcMain.handle('scanner:scan', () => scan({}));
   ipcMain.handle('scanner:clear', () => { clearSum(); return scanStatus(); });
   ipcMain.handle('scanner:status', () => scanStatus());
