@@ -6,7 +6,7 @@
 const { app, BrowserWindow, screen, desktopCapturer, globalShortcut, ipcMain, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 let settingsRef = null;
 let telemetryRef = null;
@@ -25,6 +25,12 @@ let lastScanAt = 0;
 let lastCountPos = null;
 let lastHash = null;
 let hideTimer = null;
+let hookProc = null;
+let hookReady = false;
+let hookBuf = "";
+let captureResolve = null;
+let captureReject = null;
+let captureTimer = null;
 
 const gameCache = { at: 0, running: false, refreshing: false };
 const fgCache = { at: 0, value: false, refreshing: false };
@@ -412,14 +418,148 @@ function accumulate(price, x, y, force) {
   return true;
 }
 
-function scannerHotkey() {
-  return String((settingsRef && settingsRef.get('scannerHotkey')) || 'F7').trim() || 'F7';
+function bindingString() {
+  return String((settingsRef && settingsRef.get('scannerBinding')) || 'key:118');
+}
+
+function parseBinding(str) {
+  const s = String(str || 'key:118');
+  const mKey = /^key:(\d+)((?:\+[a-z]+)*)$/.exec(s);
+  if (mKey) {
+    const mods = mKey[2] ? mKey[2].slice(1).split('+') : [];
+    return { type: 'key', vk: +mKey[1], ctrl: mods.includes('ctrl'), alt: mods.includes('alt'), shift: mods.includes('shift') };
+  }
+  const mMouse = /^mouse:(\d+)$/.exec(s);
+  if (mMouse) return { type: 'mouse', button: +mMouse[1] };
+  return { type: 'key', vk: 118, ctrl: false, alt: false, shift: false };
+}
+
+const VK_NAMES = { 8: 'Backspace', 9: 'Tab', 13: 'Enter', 27: 'Esc', 32: 'Space', 33: 'PageUp', 34: 'PageDown', 35: 'End', 36: 'Home', 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down', 45: 'Insert', 46: 'Delete', 186: ';', 187: '=', 188: ',', 189: '-', 190: '.', 191: '/', 192: 'Grave', 219: '[', 220: 'Backslash', 221: ']', 222: 'Quote' };
+for (let i = 0; i < 10; i++) VK_NAMES[0x30 + i] = String(i);
+for (let i = 0; i < 26; i++) VK_NAMES[0x41 + i] = String.fromCharCode(65 + i);
+for (let i = 1; i <= 24; i++) VK_NAMES[0x6F + i] = 'F' + i;
+
+function bindingLabel(str) {
+  const b = parseBinding(str);
+  if (b.type === 'mouse') return 'Мышь ' + b.button;
+  const mods = [];
+  if (b.ctrl) mods.push('Ctrl');
+  if (b.alt) mods.push('Alt');
+  if (b.shift) mods.push('Shift');
+  const name = VK_NAMES[b.vk] || ('VK ' + b.vk);
+  return mods.concat(name).join('+');
+}
+
+function matchBinding(evt) {
+  const b = parseBinding(bindingString());
+  if (b.type === 'mouse') return evt.type === 'mouse' && evt.button === b.button;
+  return evt.type === 'key'
+    && evt.vk === b.vk
+    && evt.ctrl === b.ctrl
+    && evt.alt === b.alt
+    && evt.shift === b.shift;
+}
+
+function hookScriptPath() {
+  const dst = path.join(app.getPath('userData'), 'input-hook.ps1');
+  try {
+    const src = path.join(__dirname, 'input-hook.ps1');
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, fs.readFileSync(src), 'utf8');
+  } catch (e) { console.error('hook script', e.message); }
+  return dst;
+}
+
+function handleHookLine(line) {
+  const t = String(line || '').trim();
+  if (!t) return;
+  if (t === 'READY') { hookReady = true; return; }
+  let evt = null;
+  if (t.startsWith('K,')) {
+    const parts = t.split(',');
+    evt = { type: 'key', vk: +parts[1], ctrl: +parts[2], alt: +parts[3], shift: +parts[4] };
+  } else if (t.startsWith('M,')) {
+    evt = { type: 'mouse', button: +t.split(',')[1] };
+  }
+  if (!evt) return;
+
+  if (captureResolve) {
+    const modifierOnly = evt.type === 'key' && [16, 17, 18, 160, 161, 162, 163, 164, 165].includes(evt.vk);
+    if (modifierOnly) return;
+    if (evt.type === 'key' && (evt.vk === 119 || evt.vk === 120)) return;
+    const binding = evt.type === 'key'
+      ? 'key:' + evt.vk + (evt.ctrl ? '+ctrl' : '') + (evt.alt ? '+alt' : '') + (evt.shift ? '+shift' : '')
+      : 'mouse:' + evt.button;
+    const resolve = captureResolve;
+    cleanupCapture();
+    resolve({ ok: true, binding, label: bindingLabel(binding) });
+    return;
+  }
+
+  if (enabled && matchBinding(evt)) scan({ force: true });
+}
+
+function cleanupStaleHooks() {
+  const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*input-hook.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
+  execFile('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true }, () => {});
+}
+
+function ensureHook() {
+  if (hookProc && !hookProc.killed) return;
+  const ps = hookScriptPath();
+  try {
+    hookProc = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps], {
+      windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']
+    });
+    hookProc.stdout.setEncoding('utf8');
+    hookProc.stdout.on('data', chunk => {
+      hookBuf += chunk;
+      let i;
+      while ((i = hookBuf.indexOf('\n')) >= 0) {
+        const line = hookBuf.slice(0, i);
+        hookBuf = hookBuf.slice(i + 1);
+        handleHookLine(line);
+      }
+    });
+    hookProc.on('exit', () => { hookProc = null; hookReady = false; });
+  } catch (e) {
+    console.error('hook start', e.message);
+  }
+}
+
+function stopHook() {
+  if (hookProc) { try { hookProc.kill(); } catch {} hookProc = null; hookReady = false; }
+  cleanupCapture(new Error('Хук остановлен'));
+}
+
+function cleanupCapture(err) {
+  clearTimeout(captureTimer);
+  const rej = captureReject;
+  captureResolve = null;
+  captureReject = null;
+  captureTimer = null;
+  if (err && rej) { try { rej(err); } catch {} }
+}
+
+function captureBinding() {
+  if (captureResolve) return Promise.resolve({ ok: false, error: 'Уже записываю' });
+  ensureHook();
+  return new Promise((resolve, reject) => {
+    captureResolve = resolve;
+    captureReject = reject;
+    captureTimer = setTimeout(() => {
+      cleanupCapture();
+      reject(new Error('Ничего не нажато за 12 секунд'));
+    }, 12000);
+  });
 }
 
 function scanStatus() {
   return {
     enabled,
-    hotkey: scannerHotkey(),
+    hookReady,
+    binding: bindingString(),
+    bindingLabel: bindingLabel(bindingString()),
     busy,
     total,
     count,
@@ -499,12 +639,6 @@ function registerHotkeys() {
   globalShortcut.unregisterAll();
   try { globalShortcut.register('F8', () => { toggleEnabled(); }); } catch {}
   try { globalShortcut.register('F9', () => { clearSum(); }); } catch {}
-  if (enabled) {
-    const key = scannerHotkey();
-    if (key && key !== 'F8' && key !== 'F9') {
-      try { globalShortcut.register(key, () => { scan({ force: true }); }); } catch {}
-    }
-  }
 }
 
 function toggleEnabled() {
@@ -519,13 +653,15 @@ function setEnabled(value) {
     ensureOverlay();
     getWorker().catch(() => {});
     refreshGameState();
+    ensureHook();
     if (!gameTimer) gameTimer = setInterval(refreshGameState, 5000);
   } else {
     hideOverlay();
     hideBusy();
+    stopHook();
     if (gameTimer) { clearInterval(gameTimer); gameTimer = null; }
   }
-  return { enabled, hotkey: scannerHotkey() };
+  return { enabled, binding: bindingString(), label: bindingLabel(bindingString()) };
 }
 
 function init(settings, win, telemetry) {
@@ -534,19 +670,14 @@ function init(settings, win, telemetry) {
   telemetryRef = telemetry || null;
   ipcMain.handle('scanner:set-enabled', (_e, value) => setEnabled(value));
   ipcMain.handle('scanner:toggle', () => toggleEnabled());
-  ipcMain.handle('scanner:set-hotkey', (_e, key) => {
-    const accel = String(key || '').trim();
-    if (!accel) return { ok: false, error: 'Пустая кнопка' };
-    if (accel === 'F8' || accel === 'F9') return { ok: false, error: 'F8 и F9 заняты сканером' };
-    const old = scannerHotkey();
-    settingsRef.setMany({ scannerHotkey: accel });
-    registerHotkeys();
-    if (enabled && !globalShortcut.isRegistered(accel)) {
-      settingsRef.setMany({ scannerHotkey: old });
-      registerHotkeys();
-      return { ok: false, error: 'Кнопка занята другой программой' };
+  ipcMain.handle('scanner:capture-binding', async () => {
+    try {
+      const r = await captureBinding();
+      if (r && r.ok) settingsRef.setMany({ scannerBinding: r.binding, scannerBindingLabel: r.label });
+      return r;
+    } catch (e) {
+      return { ok: false, error: e.message || 'Не удалось записать кнопку' };
     }
-    return { ok: true, hotkey: accel };
   });
   ipcMain.handle('scanner:scan', () => scan({ force: true }));
   ipcMain.handle('scanner:clear', () => { clearSum(); return scanStatus(); });
@@ -554,6 +685,9 @@ function init(settings, win, telemetry) {
 
   // F8 доступна всегда, чтобы включить сканер
   registerHotkeys();
+  cleanupStaleHooks();
+  setTimeout(() => { if (!hookProc) ensureHook(); }, 1200);
+  app.on("will-quit", () => { stopHook(); });
   setEnabled(settings.get('scannerEnabled') === true);
 }
 

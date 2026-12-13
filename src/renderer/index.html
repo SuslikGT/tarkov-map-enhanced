@@ -215,8 +215,11 @@
           <input type="checkbox" id="setScannerEnabled">
         </label>
         <label class="field">
-          <span>Кнопка сканирования предмета</span>
-          <input type="text" id="setScannerHotkey" readonly placeholder="Нажмите клавишу">
+          <span>Кнопка сканирования (клавиша или кнопка мыши)</span>
+          <div class="row-inline">
+            <input type="text" id="setScannerBinding" readonly>
+            <button class="btn small" id="btnScannerBind">Записать</button>
+          </div>
         </label>
         <label class="field">
           <span>Цены для сканера</span>

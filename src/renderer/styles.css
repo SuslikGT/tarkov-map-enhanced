@@ -713,3 +713,6 @@ body.right-hidden .panel.right { display: none; }
 /* помощь и обратная связь */
 .help-links { display: flex; gap: 8px; flex-wrap: wrap; }
 .help-links .btn { flex: 1 1 auto; min-width: 160px; }
+
+.row-inline { display: flex; gap: 8px; align-items: center; }
+.row-inline input { flex: 1; }

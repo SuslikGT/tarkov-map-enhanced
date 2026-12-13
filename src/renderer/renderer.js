@@ -279,7 +279,7 @@ function applySettings(s) {
   if (el('setTtEnabled')) el('setTtEnabled').checked = !!s.ttEnabled;
   if (el('setScannerEnabled')) el('setScannerEnabled').checked = !!s.scannerEnabled;
   if (el('setScannerPriceMode')) el('setScannerPriceMode').value = s.scannerPriceMode === 'pve' ? 'pve' : 'pvp';
-  if (el('setScannerHotkey')) el('setScannerHotkey').value = s.scannerHotkey || 'F7';
+  if (el('setScannerBinding')) el('setScannerBinding').value = s.scannerBindingLabel || 'F7';
   if (el('setDiagEnabled')) el('setDiagEnabled').checked = !!s.diagEnabled;
   if (el('setTtToken')) el('setTtToken').value = s.ttToken || '';
   updateTtLevelUI();
@@ -2712,36 +2712,20 @@ function bindUI() {
     S.settings.scannerPriceMode = e.target.value === 'pve' ? 'pve' : 'pvp';
     window.api.settingsSet({ scannerPriceMode: S.settings.scannerPriceMode });
   };
-  if (el('setScannerHotkey')) {
-    const input = el('setScannerHotkey');
-    const show = () => { input.value = (S.settings && S.settings.scannerHotkey) || 'F7'; };
-    input.onfocus = () => { input.value = 'Нажмите клавишу…'; };
-    input.onblur = show;
-    input.onkeydown = async e => {
-      e.preventDefault();
-      if (e.key === 'Escape') { input.blur(); return; }
-      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-      const mods = [];
-      if (e.ctrlKey) mods.push('Control');
-      if (e.altKey) mods.push('Alt');
-      if (e.shiftKey) mods.push('Shift');
-      let key = e.key;
-      if (key.length === 1) key = key.toUpperCase();
-      else if (key === ' ') key = 'Space';
-      const accel = mods.concat(key).join('+');
-      const r = await window.api.scannerSetHotkey(accel);
-      if (r && r.ok) {
-        S.settings.scannerHotkey = accel;
-        input.value = accel;
-        setScannerState('Кнопка сканирования: ' + accel, 'ok');
-      } else {
-        input.value = (S.settings && S.settings.scannerHotkey) || 'F7';
-        setScannerState('Не удалось назначить: ' + ((r && r.error) || 'занята'), 'err');
-      }
-      input.blur();
-    };
-    show();
-  }
+  if (el('btnScannerBind')) el('btnScannerBind').onclick = async () => {
+    const input = el('setScannerBinding');
+    setScannerState('Нажмите клавишу или кнопку мыши…', 'work');
+    const res = await window.api.scannerCaptureBinding();
+    if (res && res.ok) {
+      S.settings.scannerBinding = res.binding;
+      S.settings.scannerBindingLabel = res.label;
+      input.value = res.label;
+      setScannerState('Кнопка сканирования: ' + res.label, 'ok');
+    } else {
+      input.value = (S.settings && S.settings.scannerBindingLabel) || 'F7';
+      setScannerState('Не удалось записать: ' + ((res && res.error) || 'таймаут'), 'err');
+    }
+  };
   if (el('btnScannerTest')) el('btnScannerTest').onclick = scannerTest;
 
   if (el('setDiagEnabled')) el('setDiagEnabled').onchange = e => {

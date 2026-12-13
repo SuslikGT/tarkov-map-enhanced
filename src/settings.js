@@ -10,6 +10,8 @@ const DEFAULTS = {
   scannerPriceMode: 'pvp',
   scannerHover: false,
   scannerHotkey: 'F7',
+  scannerBinding: 'key:118',
+  scannerBindingLabel: 'F7',
   diagEnabled: false,
   ttEnabled: false,
   ttToken: '',
