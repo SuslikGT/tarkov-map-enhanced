@@ -1,9 +1,7 @@
 'use strict';
 
-// Сканер цен: снимок области у курсора, OCR, поиск предмета по названию,
-// оверлей с ценой и суммой найденных предметов.
-// F8 — включить/выключить оверлей, F9 — сбросить сумму.
-// Память игры не читается, только пиксели экрана.
+// Сканер цен: F8 включает/выключает сканер, отдельная настраиваемая кнопка
+// сканирует предмет под курсором. Память игры не читается, только экран.
 
 const { app, BrowserWindow, screen, desktopCapturer, globalShortcut, ipcMain, nativeImage } = require('electron');
 const path = require('path');
@@ -19,23 +17,15 @@ let busyWin = null;
 let workerPromise = null;
 let busy = false;
 let enabled = false;
-let overlayOn = false;
 let total = 0;
 let count = 0;
 let lastMatch = null;
 let lastText = '';
 let lastScanAt = 0;
-let lastDetected = null;
 let lastCountPos = null;
 let lastHash = null;
 let hideTimer = null;
 
-let hoverTimer = null;
-let hoverLast = null;
-let hoverStillSince = 0;
-let lastAutoAt = 0;
-
-// состояние игры обновляется в фоне, в горячем пути только читается кэш
 const gameCache = { at: 0, running: false, refreshing: false };
 const fgCache = { at: 0, value: false, refreshing: false };
 let gameTimer = null;
@@ -53,8 +43,6 @@ const FOLD = {
   'у': 'y', 'к': 'k', 'м': 'm', 'т': 't', 'в': 'b', 'н': 'h'
 };
 
-// OCR путает латиницу с похожими кириллическими буквами; сводим их к одному виду
-// одинаково для текста и названий предметов.
 function norm(s) {
   return String(s || '').toLowerCase().replace(/ё/g, 'е')
     .replace(/[^a-zа-я0-9]+/g, ' ')
@@ -141,8 +129,7 @@ function refreshGameState() {
   if (gameCache.refreshing) return;
   gameCache.refreshing = true;
   execFile('tasklist', ['/FI', 'IMAGENAME eq EscapeFromTarkov.exe', '/FO', 'CSV', '/NH'], {
-    windowsHide: true,
-    timeout: 3000
+    windowsHide: true, timeout: 3000
   }, (err, stdout) => {
     gameCache.refreshing = false;
     gameCache.at = Date.now();
@@ -182,21 +169,12 @@ function gameForeground() {
 function ensureOverlay() {
   if (overlay && !overlay.isDestroyed()) return overlay;
   overlay = new BrowserWindow({
-    width: 380,
-    height: 150,
-    frame: false,
-    transparent: true,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    focusable: false,
-    resizable: false,
-    movable: false,
-    hasShadow: false,
-    show: false,
+    width: 380, height: 150, frame: false, transparent: true,
+    alwaysOnTop: true, skipTaskbar: true, focusable: false,
+    resizable: false, movable: false, hasShadow: false, show: false,
     webPreferences: {
       preload: path.join(__dirname, 'scanner-overlay-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false
+      contextIsolation: true, nodeIntegration: false
     }
   });
   overlay.setIgnoreMouseEvents(true);
@@ -209,21 +187,12 @@ function ensureOverlay() {
 function ensureBusy() {
   if (busyWin && !busyWin.isDestroyed()) return busyWin;
   busyWin = new BrowserWindow({
-    width: 30,
-    height: 30,
-    frame: false,
-    transparent: true,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    focusable: false,
-    resizable: false,
-    movable: false,
-    hasShadow: false,
-    show: false,
+    width: 30, height: 30, frame: false, transparent: true,
+    alwaysOnTop: true, skipTaskbar: true, focusable: false,
+    resizable: false, movable: false, hasShadow: false, show: false,
     webPreferences: {
       preload: path.join(__dirname, 'scanner-overlay-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false
+      contextIsolation: true, nodeIntegration: false
     }
   });
   busyWin.setIgnoreMouseEvents(true);
@@ -333,10 +302,8 @@ function otsu(gray) {
   return thr;
 }
 
-// Увеличение + серый + бинаризация: мелкий текст тултипа читается заметно лучше.
 function preprocess(img) {
-  const scaled = img;
-  const bmp = scaled.toBitmap();
+  const bmp = img.toBitmap();
   const n = bmp.length / 4;
   const gray = new Uint8Array(n);
   for (let i = 0, j = 0; i < bmp.length; i += 4, j++) {
@@ -348,7 +315,7 @@ function preprocess(img) {
     bmp[i] = bmp[i + 1] = bmp[i + 2] = v;
     bmp[i + 3] = 255;
   }
-  return nativeImage.createFromBitmap(bmp, scaled.getSize());
+  return nativeImage.createFromBitmap(bmp, img.getSize());
 }
 
 async function recognizeImage(img, psm) {
@@ -366,10 +333,6 @@ async function recognizeImage(img, psm) {
     workerPromise = null;
     throw e;
   }
-}
-
-async function recognize(img) {
-  return recognizeImage(img, '6');
 }
 
 function matchText(text) {
@@ -431,8 +394,6 @@ function matchText(text) {
   }
   if (!best) return null;
   if (bestScore < 0.66) return null;
-  // при уверенном совпадении близкий второй кандидат не должен мешать:
-  // у предметов бывают почти одинаковые названия.
   if (bestScore < 0.9 && bestScore - secondScore < 0.05) return null;
   return best;
 }
@@ -443,84 +404,82 @@ function priceOf(item) {
   return v != null ? v : null;
 }
 
+function accumulate(price, x, y, force) {
+  if (!force && lastCountPos && Math.hypot(x - lastCountPos.x, y - lastCountPos.y) < 16) return false;
+  total += price;
+  count += 1;
+  lastCountPos = { x, y };
+  return true;
+}
+
+function scannerHotkey() {
+  return String((settingsRef && settingsRef.get('scannerHotkey')) || 'F7').trim() || 'F7';
+}
+
 function scanStatus() {
   return {
     enabled,
-    overlayOn,
+    hotkey: scannerHotkey(),
     busy,
     total,
     count,
     lastMatch,
     game: { running: gameRunning(), foreground: gameForeground() },
-    hover: hoverTimer != null,
     lastText: String(lastText || '').replace(/\s+/g, ' ').slice(0, 120),
     lastScanAt
   };
 }
 
 async function scan(opts) {
+  const force = !!(opts && opts.force);
   const startedAt = Date.now();
-  const silent = !!(opts && opts.silent);
-  if (!enabled) return { ok: false, error: 'Сканер выключен' };
-  if (!overlayOn) return { ok: false, error: 'Оверлей выключен (F8)' };
+  if (!enabled) return { ok: false, error: 'Сканер выключен (F8)' };
   if (busy) return { ok: false, error: 'Сканирование уже идёт' };
   busy = true;
   try {
-    if (!silent) showOverlay({ state: 'scan' }, true);
     showBusy();
     const img = await captureAroundCursor();
     const hash = imageHash(img);
     if (hash === lastHash && lastMatch && Date.now() - lastMatch.at < 3000) {
+      const cur = screen.getCursorScreenPoint();
+      if (lastMatch.price != null) accumulate(lastMatch.price, cur.x, cur.y, force);
       showOverlay({
-        state: 'item',
-        name: lastMatch.name,
-        short: lastMatch.short,
-        price: lastMatch.price,
-        total,
-        count,
-        size: lastMatch.size,
-        weight: lastMatch.weight
+        state: 'item', name: lastMatch.name, short: lastMatch.short,
+        price: lastMatch.price, total, count, size: lastMatch.size, weight: lastMatch.weight
       });
       return { ok: true, matched: true, cached: true, name: lastMatch.name, price: lastMatch.price, total, count };
     }
     lastHash = hash;
-    let text = await recognize(img);
+    let text = await recognizeImage(img, '6');
     let item = matchText(text);
     if (!item) {
       try {
         const text2 = await recognizeImage(img, '4');
-        if (text2) {
-          text = text + '\n' + text2;
-          item = matchText(text);
-        }
-      } catch { /* второй проход не удался — не критично */ }
+        if (text2) { text = text + '\n' + text2; item = matchText(text); }
+      } catch {}
     }
     lastText = text;
     lastScanAt = Date.now();
     if (!item) {
-      if (!silent) showOverlay({ state: 'none' });
+      showOverlay({ state: 'none' });
       lastMatch = null;
       return { ok: true, matched: false, chars: text.length };
     }
     const price = priceOf(item);
     const cur = screen.getCursorScreenPoint();
-    const now = Date.now();
-    if (price != null) accumulate(price, cur.x, cur.y);
-    lastMatch = { name: item.name, short: item.short, price, at: now, size: item.sz, weight: item.w };
-    if (telemetryRef) { telemetryRef.count("scan"); telemetryRef.metric("scanMs", Date.now() - startedAt); }
+    if (price != null) accumulate(price, cur.x, cur.y, force);
+    lastMatch = { name: item.name, short: item.short, price, at: Date.now(), size: item.sz, weight: item.w };
     showOverlay({
-      state: 'item',
-      name: item.name,
-      short: item.short,
-      price,
-      total,
-      count,
-      size: item.sz,
-      weight: item.w
+      state: 'item', name: item.name, short: item.short, price,
+      total, count, size: item.sz, weight: item.w
     });
+    if (telemetryRef) {
+      telemetryRef.count('scan');
+      telemetryRef.metric('scanMs', Date.now() - startedAt);
+    }
     return { ok: true, matched: true, name: item.name, price, total, count, chars: text.length };
   } catch (e) {
-    if (!silent) showOverlay({ state: 'error', message: e.message });
+    showOverlay({ state: 'error', message: e.message });
     return { ok: false, error: e.message };
   } finally {
     busy = false;
@@ -528,102 +487,73 @@ async function scan(opts) {
   }
 }
 
-function accumulate(price, x, y) {
-  // пока курсор на том же месте — повторно не считаем
-  if (lastCountPos && Math.hypot(x - lastCountPos.x, y - lastCountPos.y) < 16) return false;
-  total += price;
-  count += 1;
-  lastCountPos = { x, y };
-  return true;
-}
-
 function clearSum() {
   total = 0;
   count = 0;
-  lastDetected = null;
   lastCountPos = null;
+  lastMatch = null;
   showOverlay({ state: 'cleared' });
 }
 
-function pointInWindow(p, win) {
-  if (!win || win.isDestroyed() || !win.isVisible()) return false;
-  const b = win.getBounds();
-  return p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
-}
-
-function hoverTick() {
-  if (!enabled || !overlayOn || busy) return;
-  if (!settingsRef || settingsRef.get('scannerHover') === false) return;
-  if (!gameRunning() || !gameForeground()) return;
-  const p = screen.getCursorScreenPoint();
-  const now = Date.now();
-  if (!hoverLast || Math.hypot(p.x - hoverLast.x, p.y - hoverLast.y) > 3) {
-    hoverLast = p;
-    hoverStillSince = now;
-    return;
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  try { globalShortcut.register('F8', () => { toggleEnabled(); }); } catch {}
+  try { globalShortcut.register('F9', () => { clearSum(); }); } catch {}
+  if (enabled) {
+    const key = scannerHotkey();
+    if (key && key !== 'F8' && key !== 'F9') {
+      try { globalShortcut.register(key, () => { scan({ force: true }); }); } catch {}
+    }
   }
-  if (now - hoverStillSince < 250) return;
-  if (now - lastAutoAt < 450) return;
-  if (mainWindow && mainWindow.isFocused() && pointInWindow(p, mainWindow)) return;
-  lastAutoAt = now;
-  scan({ silent: true });
 }
 
-function startHover() {
-  if (hoverTimer) return;
-  hoverLast = null;
-  hoverStillSince = 0;
-  hoverTimer = setInterval(hoverTick, 200);
-}
-
-function stopHover() {
-  if (hoverTimer) { clearInterval(hoverTimer); hoverTimer = null; }
-}
-
-function toggleOverlay() {
-  overlayOn = !overlayOn;
-  if (overlayOn) {
-    ensureOverlay();
-    getWorker().catch(() => {});
-    refreshGameState();
-  } else {
-    hideOverlay();
-    hideBusy();
-  }
-  return { overlayOn };
+function toggleEnabled() {
+  setEnabled(!enabled);
+  return { enabled };
 }
 
 function setEnabled(value) {
   enabled = !!value;
-  globalShortcut.unregisterAll();
+  registerHotkeys();
   if (enabled) {
-    overlayOn = false;
-    try { globalShortcut.register('F8', () => { toggleOverlay(); }); } catch {}
-    try { globalShortcut.register('F9', () => { clearSum(); }); } catch {}
     ensureOverlay();
     getWorker().catch(() => {});
     refreshGameState();
-    startHover();
     if (!gameTimer) gameTimer = setInterval(refreshGameState, 5000);
   } else {
-    stopHover();
     hideOverlay();
     hideBusy();
-    overlayOn = false;
     if (gameTimer) { clearInterval(gameTimer); gameTimer = null; }
   }
-  return { enabled, overlayOn };
+  return { enabled, hotkey: scannerHotkey() };
 }
 
 function init(settings, win, telemetry) {
   settingsRef = settings;
-  telemetryRef = telemetry || null;
   mainWindow = win || null;
+  telemetryRef = telemetry || null;
   ipcMain.handle('scanner:set-enabled', (_e, value) => setEnabled(value));
-  ipcMain.handle('scanner:toggle', () => toggleOverlay());
-  ipcMain.handle('scanner:scan', () => scan({}));
+  ipcMain.handle('scanner:toggle', () => toggleEnabled());
+  ipcMain.handle('scanner:set-hotkey', (_e, key) => {
+    const accel = String(key || '').trim();
+    if (!accel) return { ok: false, error: 'Пустая кнопка' };
+    if (accel === 'F8' || accel === 'F9') return { ok: false, error: 'F8 и F9 заняты сканером' };
+    const old = scannerHotkey();
+    settingsRef.setMany({ scannerHotkey: accel });
+    registerHotkeys();
+    if (enabled && !globalShortcut.isRegistered(accel)) {
+      settingsRef.setMany({ scannerHotkey: old });
+      registerHotkeys();
+      return { ok: false, error: 'Кнопка занята другой программой' };
+    }
+    return { ok: true, hotkey: accel };
+  });
+  ipcMain.handle('scanner:scan', () => scan({ force: true }));
   ipcMain.handle('scanner:clear', () => { clearSum(); return scanStatus(); });
   ipcMain.handle('scanner:status', () => scanStatus());
+
+  // F8 доступна всегда, чтобы включить сканер
+  registerHotkeys();
   setEnabled(settings.get('scannerEnabled') === true);
 }
 

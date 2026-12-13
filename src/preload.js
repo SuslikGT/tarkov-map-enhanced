@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('api', {
   ttSync: (token) => ipcRenderer.invoke('tt:sync', token),
   scannerSetEnabled: (v) => ipcRenderer.invoke('scanner:set-enabled', v),
   scannerToggle: () => ipcRenderer.invoke('scanner:toggle'),
+  scannerSetHotkey: (k) => ipcRenderer.invoke('scanner:set-hotkey', k),
   scannerScan: () => ipcRenderer.invoke('scanner:scan'),
   scannerClear: () => ipcRenderer.invoke('scanner:clear'),
   scannerStatus: () => ipcRenderer.invoke('scanner:status'),
