@@ -1496,8 +1496,8 @@ function renderCanvas() {
     }
   }
 
-  // свободный лут
-  if (L.looseLoot) {
+  // свободный лут (в режиме поиска предмета рисуем только сам предмет)
+  if (L.looseLoot && !(S.itemFocus && S.itemFocus.kind === 'loose')) {
     for (const c of map.looseLoot) {
       if (S.itemFocus && S.itemFocus.kind === 'loose' && !(c.items || []).includes(S.itemFocus.id)) continue;
       if (!S.itemFocus && S.view.scale < 1.5) continue;
@@ -2949,7 +2949,7 @@ function applyItemFocus(itemId, kind, name) {
   for (const def of LAYER_DEFS) on[def.id] = false;
   let exact = false;
   if (kind === 'loose') {
-    on.looseLoot = true;
+    on.looseLoot = false;
     for (const c of (map && map.containers) || []) on['c_' + c.t] = false;
   } else {
     on.containers = true;
