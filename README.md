@@ -6,7 +6,7 @@
 
 ![Платформа](https://img.shields.io/badge/Windows-10%2F11-0078D6)
 ![Версия](https://img.shields.io/github/v/release/SuslikGT/tarkov-map-enhanced?label=версия)
-![Лицензия](https://img.shields.io/badge/лицензия-MIT-green)
+![Лицензия](https://img.shields.io/badge/лицензия-проприетарная-red)
 
 ---
 
@@ -84,4 +84,8 @@
 
 **SuslikGT** · 2026
 
-Данные карт и заданий: [tarkov.dev](https://tarkov.dev). Иконки: [the-hideout/tarkov-dev](https://github.com/the-hideout/tarkov-dev). Проект не связан с Battlestate Games.
+## Лицензия
+
+Проприетарная. Все права защищены. Копирование, распространение, изменение и коммерческое использование без письменного разрешения автора запрещены. Полный текст — в файле [LICENSE](LICENSE).
+
+Данные карт и заданий: [tarkov.dev](https://tarkov.dev). Иконки: [the-hideout/tarkov-dev](https://github.com/the-hideout/tarkov-dev) — на условиях их собственных лицензий. Проект не связан с Battlestate Games.

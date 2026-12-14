@@ -9,7 +9,7 @@
     "email": "suslikgt@users.noreply.github.com",
     "url": "https://github.com/SuslikGT"
   },
-  "license": "MIT",
+  "license": "Proprietary",
   "repository": {
     "type": "git",
     "url": "https://github.com/SuslikGT/tarkov-map-enhanced.git"
@@ -52,7 +52,9 @@
       "data/stand-crafts.json",
       "data/stand-barters.json",
       "data/stand-find.json",
-      "data/stand-use.json"
+      "data/stand-use.json",
+      "LICENSE",
+      "README.md"
     ],
     "asar": true,
     "win": {
@@ -82,7 +84,8 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Tarkov Map Enhanced",
       "deleteAppDataOnUninstall": false,
-      "include": "installer.nsh"
+      "include": "installer.nsh",
+      "license": "LICENSE"
     },
     "portable": {
       "artifactName": "TarkovMapEnhanced-${version}-portable.${ext}"
@@ -101,7 +104,7 @@
       "node_modules/@tesseract.js-data/**"
     ]
   },
-  "fixVersion": 4,
+  "fixVersion": 13,
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/rus": "^1.0.0",
