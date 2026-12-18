@@ -618,26 +618,9 @@ async function applyRaster(map, W, H) {
   const old = el('mapRaster');
   if (old) old.remove();
   updateRasterVisibility();
-  if (!map || !map.svgFile) return;
-  if (mapQuality() === 'compact') return;
-
-  const data = await window.api.mapsRaster(pngName(map.svgFile));
-  if (!data) return;
-  // могли успеть переключить карту, пока читался файл
-  if (S.mapId !== map.id) return;
-
-  const img = document.createElement('img');
-  img.id = 'mapRaster';
-  img.className = 'map-raster';
-  img.alt = '';
-  img.src = data;
-  img.style.width = W + 'px';
-  img.style.height = H + 'px';
-  const world = el('world');
-  const layer = el('mapLayer');
-  if (!world || !layer) return;
-  world.insertBefore(img, layer);
-  updateRasterVisibility();
+  // Растровая картинка из источника — растянутая плоская схема, на зуме мылит.
+  // Базой всегда служит векторный SVG, поэтому PNG не подставляем.
+  return;
 }
 
 // PNG содержит только основной этаж, поэтому на верхних этажах показываем схему
@@ -645,10 +628,15 @@ function updateRasterVisibility() {
   const img = el('mapRaster');
   const layer = el('mapLayer');
   if (!layer) return;
-  if (!img) { layer.style.visibility = ''; return; }
-  const onMain = !S.floors || S.floors.length <= 1 || S.floor === 0;
-  img.style.display = onMain ? 'block' : 'none';
-  layer.style.visibility = onMain ? 'hidden' : 'visible';
+  // Векторный SVG всегда сверху: он резкий на любом зуме, а растровая
+  // картинка лишь подложка. Иначе при увеличении видна пиксельная каша.
+  const m = S.maps[S.mapId];
+  const mainLayer = (m && m.svgLayer) || 'Ground_Level';
+  const svg = layer.querySelector('svg');
+  const mainGroup = svg && svg.querySelector('#' + CSS.escape(mainLayer));
+  if (mainGroup) mainGroup.style.display = '';
+  layer.style.visibility = 'visible';
+  if (img) img.style.display = 'block';
 }
 
 // ---------- карта ----------
@@ -779,55 +767,25 @@ function buildFloorPicker(map) {
   const list = el('floorList');
   list.innerHTML = '';
 
-  const groups = [];
   const mainLayer = map.svgLayer || 'Ground_Level';
-  groups.push({ id: mainLayer, name: 'Основной' });
-
+  const svg = el('mapLayer').querySelector('svg');
+  const ids = [mainLayer];
   for (const l of (map.layers || [])) {
-    if (!l.svgLayer) continue;
-    groups.push({ id: l.svgLayer, name: l.name || l.svgLayer });
+    if (l.svgLayer && l.svgLayer !== mainLayer && svg.querySelector('#' + CSS.escape(l.svgLayer))) ids.push(l.svgLayer);
   }
 
-  const svg = el('mapLayer').querySelector('svg');
-  const mainGroup = svg.querySelector('#' + CSS.escape(mainLayer));
-  const mainMarkup = mainGroup ? mainGroup.innerHTML.replace(/\s+/g, '') : '';
-  const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
-  const mapW = vb[2] || 1000, mapH = vb[3] || 1000;
-  const mapArea = mapW * mapH;
-
-  // Оставляем только слои, которые реально отличаются от основной карты:
-  // пустые группы, точные копии основного слоя и мелкие обрубки (меньше 1%
-  // площади карты) не получают отдельной кнопки этажа.
-  S.floors = groups.filter(g => {
-    const node = svg.querySelector('#' + CSS.escape(g.id));
-    if (!node) return false;
-    if (g.id === mainLayer) return true;
-    const markup = node.innerHTML.replace(/\s+/g, '');
-    if (!markup) return false;
-    if (mainMarkup && markup === mainMarkup) return false;
-    const draw = node.querySelectorAll('path, polygon, polyline, rect, circle, ellipse, image, text, line, use').length;
-    if (!draw) return false;
-    try {
-      const bb = node.getBBox();
-      if (bb.width < 0.5 || bb.height < 0.5) return false;
-      if (bb.width * bb.height < mapArea * 0.01) return false;
-    } catch { /* без геометрии — оставить */ }
-    return true;
-  });
-
-  if (!S.floors.length) S.floors = [{ id: mainLayer, name: 'Основной' }];
+  // Все этажи объединены в один слой: планы и метки видны одновременно.
+  S.floors = [{ id: mainLayer, name: 'Все этажи', ids }];
   S.floor = 0;
 
-  S.floors.forEach((f, i) => {
-    const b = document.createElement('button');
-    b.className = 'floor-btn' + (i === 0 ? ' active' : '');
-    b.textContent = floorRu(f.name);
-    b.title = f.name;
-    b.onclick = () => setFloor(i);
-    list.appendChild(b);
-  });
+  const b = document.createElement('button');
+  b.className = 'floor-btn active';
+  b.textContent = 'Все этажи';
+  b.title = 'Все этажи';
+  b.onclick = () => setFloor(0);
+  list.appendChild(b);
 
-  el('floorWrap').hidden = S.floors.length <= 1;
+  el('floorWrap').hidden = true;
   setFloor(0);
 }
 
@@ -836,18 +794,25 @@ function setFloor(i) {
   const svg = el('mapLayer').querySelector('svg');
   if (!svg) return;
 
-  const active = S.floors[i] && S.floors[i].id;
+  const activeIds = (S.floors[i] && (S.floors[i].ids || [S.floors[i].id])) || [];
   document.querySelectorAll('#floorList .floor-btn').forEach((b, idx) => {
     b.classList.toggle('active', idx === i);
   });
 
   // на сайте показывается выбранный этаж, остальные скрыты
-  for (const f of S.floors) {
-    const g = svg.querySelector('#' + CSS.escape(f.id));
-    if (g) g.style.display = (f.id === active) ? '' : 'none';
+  const m = S.maps[S.mapId];
+  const mainLayer = (m && m.svgLayer) || 'Ground_Level';
+  const mainGroup = svg.querySelector('#' + CSS.escape(mainLayer));
+  for (const l of ((m && m.layers) || [])) {
+    if (!l.svgLayer) continue;
+    const g = svg.querySelector('#' + CSS.escape(l.svgLayer));
+    if (g) g.style.display = activeIds.includes(l.svgLayer) ? '' : 'none';
   }
+  if (mainGroup) mainGroup.style.display = activeIds.includes(mainLayer) ? '' : 'none';
   updateRasterVisibility();
-  draw();
+  // этаж должен перерисоваться сразу, не дожидаясь очереди кадров
+  drawQueued = false;
+  renderCanvas();
 }
 
 // ---------- легенда / фильтры ----------
@@ -857,7 +822,8 @@ function countLayer(id) {
   switch (id) {
     case 'containers': return m.containers.length;
     case 'looseLoot': return m.looseLoot.length;
-    case 'extracts': return m.extracts.length;
+    case 'extracts': return m.extracts.filter(e => e.faction !== 'scav').length;
+    case 'extractsScav': return m.extracts.filter(e => e.faction === 'scav').length;
     case 'transits': return m.transits.length;
     case 'spawnPlayers': return m.spawns.filter(s => s.cats.includes('player')).length;
     case 'spawnBots': return m.spawns.filter(s => s.cats.includes('bot') || s.cats.includes('botpmc')).length;
@@ -1253,11 +1219,17 @@ function fillOutline(ctx, outline, color, alpha) {
   ctx.restore();
 }
 
+function overlayDpr() {
+  // значки и подписи всегда рисуем в двойном разрешении, иначе на зуме мыло
+  const dev = window.devicePixelRatio || 1;
+  return Math.min(2.5, Math.max(2, dev));
+}
+
 function resizeOverlay() {
   const cv = el('overlay');
   const vp = el('viewport');
   if (!cv || !vp) return;
-  const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+  const dpr = overlayDpr();
   S.dpr = dpr;
   const w = Math.max(1, vp.clientWidth), h = Math.max(1, vp.clientHeight);
   cv.width = Math.round(w * dpr);
@@ -1312,7 +1284,7 @@ function renderCanvas() {
   const vp = el('viewport');
   if (!cv || !vp || !PROJ) return;
 
-  const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+  const dpr = overlayDpr();
   const vw = Math.max(1, vp.clientWidth), vh = Math.max(1, vp.clientHeight);
   if (cv.width !== Math.round(vw * dpr) || cv.height !== Math.round(vh * dpr)) {
     resizeOverlay();
@@ -1324,6 +1296,7 @@ function renderCanvas() {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
+
   const map = S.maps[S.mapId];
   if (!map) return;
 
@@ -1331,16 +1304,34 @@ function renderCanvas() {
   const accent = S.settings.playerColor || '#ff2b2b';
   const L = S.layersOn;
 
-  // этаж: показываем метки только того слоя, который выбран
-  const activeLayer = S.floors.length > 1 ? (S.floors[S.floor] && S.floors[S.floor].id) : null;
+  // все этажи объединены в один слой — показываем все метки
+  const activeIds = null;
   const baseLayer = map.svgLayer || 'Ground_Level';
-  // объект с высотой: слой по высоте и горизонтальной зоне;
-  // объект без высоты (зоны, подписи): показываем, если слой выбран и он
-  // не относится явно к другому этажу
-  // Этажи меняют только рисунок плана. Надёжной привязки каждой метки
-  // к этажу в данных нет (зоны этажей грубые), поэтому метки не скрываем:
-  // на любом этаже видны все метки карты, как на основном виде.
-  const onFloor = () => true;
+  // Слой точки: только явно верхние/подземные точки, иначе основной этаж.
+  // Высота в данных — рельеф/пол, поэтому берём её с запасом: на верхний этаж
+  // относим только точки, реально поднятые над его полом, а подземные — только
+  // заметно ниже нуля. Иначе наземные метки ошибочно уезжают на этаж.
+  const pointLayer = (x, y, z) => {
+    if (!S.floorZones || y == null) return null;
+    for (const layer in S.floorZones) {
+      const under = /underground|bunker|tunnel|cellar|garage|technical|basement/i.test(layer);
+      for (const b of S.floorZones[layer]) {
+        if (!b.zones.some(q => x >= q.minx && x <= q.maxx && z >= q.minz && z <= q.maxz)) continue;
+        if (!b.height || b.height.length !== 2) continue;
+        const h0 = b.height[0], h1 = b.height[1];
+        if (under) {
+          if (y <= Math.min(h1, -2.5)) return layer;
+        } else if (y >= h0 + 0.4 && y <= h1) {
+          return layer;
+        }
+      }
+    }
+    return null;
+  };
+  // на основном этаже — только точки без верхнего слоя; на верхнем — только его точки
+  const onFloor = (x, z, y) => {
+    return true;
+  };
 
   // Размер значка постоянный на экране, как на tarkov.dev: карта
   // приближается, а иконки не растягиваются и не мылятся.
@@ -1353,6 +1344,45 @@ function renderCanvas() {
     S.hits.push(Object.assign({ x, y, r: iconPx * 0.6, label, icon }, meta || {}));
   };
   const visible = (x, y) => x > -60 && y > -60 && x < vw + 60 && y < vh + 60;
+
+  // контейнеры
+  if (L.containers) {
+    for (const c of map.containers) {
+      const meta = S.containerIcons[c.t] || { icon: 'container_crate', ru: 'Контейнер' };
+      if (!meta) continue;
+      if (S.layersOn['c_' + c.t] === false) continue;
+      if (S.itemFocus && S.itemFocus.kind === 'container' && S.itemFocus.exact && c.t !== S.itemFocus.id) continue;
+      if (!onFloor(c.x, c.z, c.y)) continue;
+      const [x, y] = cam(c.x, c.z);
+      if (!visible(x, y)) continue;
+      // Иначе 1000+ иконок на карте сливаются в нечитаемую кашу.
+      if (S.view.scale < 1.8) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 176, 59, .9)';
+        ctx.fill();
+        ctx.restore();
+        hit(x, y, meta.ru, meta.icon + '.png');
+        continue;
+      }
+      drawIcon(ctx, meta.icon + '.png', x, y, iconPx);
+      hit(x, y, meta.ru, meta.icon + '.png');
+    }
+  }
+
+  // свободный лут (в режиме поиска предмета рисуем только сам предмет)
+  if (L.looseLoot && !(S.itemFocus && S.itemFocus.kind === 'loose')) {
+    for (const c of map.looseLoot) {
+      if (S.itemFocus && S.itemFocus.kind === 'loose' && !(c.items || []).includes(S.itemFocus.id)) continue;
+      if (!S.itemFocus && S.view.scale < 1.5) continue;
+      if (!onFloor(c.x, c.z, c.y)) continue;
+      const [x, y] = cam(c.x, c.z);
+      if (!visible(x, y)) continue;
+      drawIcon(ctx, 'loose_loot.png', x, y, smallPx * 0.85);
+      hit(x, y, 'Лут на земле', 'loose_loot.png');
+    }
+  }
 
   // опасные зоны
   if (L.hazards) {
@@ -1397,8 +1427,7 @@ function renderCanvas() {
       drawIcon(ctx, file, x, y, iconPx);
       const exTitle = (window.exitName ? window.exitName(e.name, e.faction) : e.name);
       const facRu = e.faction === 'scav' ? 'дикий' : e.faction === 'pmc' ? 'ЧВК' : 'общий';
-      const needSwitch = (e.switches && e.switches.length) || e.switch;
-      hit(x, y, 'Выход · ' + exTitle + ' (' + facRu + ')' + (needSwitch ? ' · нужен рубильник' : ''), file);
+      hit(x, y, 'Выход · ' + exTitle + ' (' + facRu + ')', file);
     }
   }
 
@@ -1426,6 +1455,7 @@ function renderCanvas() {
         dots.push({ file, label });
       }
       if (!dots.length) continue;
+      if (!onFloor(s.x, s.z, s.y)) continue;
 
       const [x, y] = cam(s.x, s.z);
       if (!visible(x, y)) continue;
@@ -1470,42 +1500,22 @@ function renderCanvas() {
     ctx.restore();
   }
 
-  // контейнеры
-  if (L.containers) {
-    for (const c of map.containers) {
-      const meta = S.containerIcons[c.t] || { icon: 'container_crate', ru: 'Контейнер' };
-      if (!meta) continue;
-      if (S.layersOn['c_' + c.t] === false) continue;
-      if (S.itemFocus && S.itemFocus.kind === 'container' && S.itemFocus.exact && c.t !== S.itemFocus.id) continue;
-      if (!onFloor(c.x, c.z, c.y)) continue;
-      const [x, y] = cam(c.x, c.z);
-      if (!visible(x, y)) continue;
-      // Иначе 1000+ иконок на карте сливаются в нечитаемую кашу.
-      if (S.view.scale < 1.8) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, 2.6, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 176, 59, .9)';
-        ctx.fill();
-        ctx.restore();
-        hit(x, y, meta.ru, meta.icon + '.png');
-        continue;
+  // Если точных мест с именами нет — показываем точки спавна боссов из данных,
+  // иначе слой «Спавны боссов» был пустым на всех картах.
+  if (L.spawnBosses && !bossCells.length && (map.bosses || []).length) {
+    const seen = new Set();
+    for (const b of map.bosses) {
+      const chance = Math.round((b.chance || 0) * 100);
+      for (const pt of (b.points || [])) {
+        if (!onFloor(pt[0], pt[1], 0)) continue;
+        const k = Math.round(pt[0]) + '|' + Math.round(pt[1]);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const [x, y] = cam(pt[0], pt[1]);
+        if (!visible(x, y)) continue;
+        drawIcon(ctx, 'spawn_boss.png', x, y, smallPx);
+        hit(x, y, 'Спавн босса' + (chance ? ' · шанс ' + chance + '%' : ''), 'spawn_boss.png');
       }
-      drawIcon(ctx, meta.icon + '.png', x, y, iconPx);
-      hit(x, y, meta.ru, meta.icon + '.png');
-    }
-  }
-
-  // свободный лут (в режиме поиска предмета рисуем только сам предмет)
-  if (L.looseLoot && !(S.itemFocus && S.itemFocus.kind === 'loose')) {
-    for (const c of map.looseLoot) {
-      if (S.itemFocus && S.itemFocus.kind === 'loose' && !(c.items || []).includes(S.itemFocus.id)) continue;
-      if (!S.itemFocus && S.view.scale < 1.5) continue;
-      if (!onFloor(c.x, c.z, c.y)) continue;
-      const [x, y] = cam(c.x, c.z);
-      if (!visible(x, y)) continue;
-      drawIcon(ctx, 'loose_loot.png', x, y, smallPx * 0.85);
-      hit(x, y, 'Лут на земле', 'loose_loot.png');
     }
   }
 
@@ -1527,7 +1537,8 @@ function renderCanvas() {
       const [x, y] = cam(s.x, s.z);
       if (!visible(x, y)) continue;
       drawIcon(ctx, 'switch.png', x, y, smallPx);
-      hit(x, y, switchTitle(s) + (s.place ? ' · ' + s.place : ''), 'switch.png', { switchId: s.id });
+      const swPlace = s.place ? (window.labelRu ? window.labelRu(s.place) : s.place) : (map.id === 'labyrinth' ? 'Лабиринт' : '');
+      hit(x, y, switchTitle(s) + (swPlace ? ' · ' + swPlace : ''), 'switch.png', { switchId: s.id });
     }
   }
 
@@ -1538,7 +1549,7 @@ function renderCanvas() {
       const [x, y] = cam(g.x, g.z);
       if (!visible(x, y)) continue;
       drawIcon(ctx, 'stationarygun.png', x, y, smallPx);
-      hit(x, y, 'Стационарное оружие', 'stationarygun.png');
+      hit(x, y, GUN_RU[g.id] || 'Стационарное оружие', 'stationarygun.png');
     }
   }
 
@@ -1735,29 +1746,43 @@ function drawHeading(ctx, x, y, yawWorld, color) {
   ctx.restore();
 }
 
-// человеческое описание переключателя: что он включает
+const GUN_RU = {
+  '5cdeb229d7f00c000e7ce174': 'НСВ «Утёс» — крупнокалиберный пулемёт',
+  '5d52cc5ba4b9367408500062': 'АГС-30 — автоматический гранатомёт'
+};
+
+// человеческое описание переключателя: что он делает (место добавляется в рендере)
 function switchTitle(sw) {
   const raw = String(sw.name || '');
-  const type = String(sw.type || '').toLowerCase();
   const n = raw.toLowerCase();
+  const close = String(sw.type || '').toLowerCase() === 'close';
 
-  // известные по смыслу места
   const rules = [
-    [/power|electric|switcher|lever/, 'Рубильник питания'],
-    [/alarm|console/, 'Пульт сигнализации'],
-    [/gates?button|gates?_?button/, 'Кнопка ворот'],
-    [/call_?button/, 'Кнопка вызова лифта'],
-    [/disable_?traps?/, 'Отключение ловушек'],
-    [/extract|exfil|d2|exfil_/, 'Открывает выход'],
-    [/buffer/, 'Открывает проход к выходу'],
-    [/interactive_?button/, 'Кнопка механизма'],
-    [/node_/, 'Пульт управления']
+    [/exfil_console_trigger|exfil_console/, 'Пульт запуска эвакуации'],
+    [/exfil_power/, 'Питание эвакуации'],
+    [/start_exfiltration/, 'Запуск эвакуации: открывает выход'],
+    [/exfil_reserve_electric|exfil_.*switcher/, 'Рубильник выхода: подаёт питание'],
+    [/alarm_kiba/, 'Пульт сигнализации Kiba'],
+    [/alarm_console/, 'Пульт сигнализации'],
+    [/disable_alarm/, 'Отключение сигнализации'],
+    [/call_button/, 'Кнопка вызова лифта'],
+    [/floor_button/, 'Кнопка этажа'],
+    [/gatesbutton|gates_button/, 'Кнопка ворот'],
+    [/d2_lever/, 'Рычаг Д-2: открывает бункер'],
+    [/buffer_trigger.*outer/, 'Внешний рубильник шлюза'],
+    [/buffer_trigger.*inner/, 'Внутренний рубильник шлюза'],
+    [/water_plane|pump_button/, 'Насос: откачивает воду'],
+    [/gaz_cutter/, 'Газовый резак'],
+    [/disable_traps|toggle_trap/, 'Отключение ловушек'],
+    [/set_valve|valve/, 'Вентиль'],
+    [/reserve_electric|electric_switcher|switcher|lever/, close ? 'Рубильник питания: отключает' : 'Рубильник питания: подаёт питание'],
+    [/interactive_button/, 'Кнопка механизма'],
+    [/power/, 'Рубильник питания'],
+    [/urinal/, 'Скрытый рычаг в туалете']
   ];
-  for (const [re, label] of rules) if (re.test(n)) {
-    return label + (type === 'close' ? ' (закрывает)' : ' (открывает)');
-  }
-  // запасной вариант: чистим техническое имя
-  let clean = raw.replace(/^switch_?/i, '').replace(/_/g, ' ').trim();
+  for (const [re, label] of rules) if (re.test(n)) return label;
+
+  const clean = raw.replace(/^switch_?/i, '').replace(/_/g, ' ').trim();
   return 'Переключатель' + (clean ? ': ' + clean : '');
 }
 

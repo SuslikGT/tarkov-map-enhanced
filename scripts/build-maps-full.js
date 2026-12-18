@@ -128,6 +128,11 @@ function firstContainerWord(normName) {
   for (const m of apiMaps) idToNorm[m.id] = m.normalizedName;
   const normToId = {};
   for (const spec of MAPS) { normToRu[spec.norm] = spec.ru; normToId[spec.norm] = spec.id; }
+  // Варианты карт (ночь, 21+, тёмная Лаборатория) — в переходах показываем базовую карту.
+  const VARIANT_RU = {
+    "night-factory": "Завод", "ground-zero-21": "Эпицентр",
+    "ground-zero-tutorial": "Эпицентр", "the-lab-dark": "Лаборатория"
+  };
 
   for (const spec of MAPS) {
     const proj = projByNorm[spec.norm];
@@ -204,7 +209,7 @@ function firstContainerWord(normName) {
     }
     for (const t of api.transits || []) {
       const targetNorm = idToNorm[t.map] || null;
-      if (targetNorm) out.transitNames[t.map] = normToRu[targetNorm] || targetNorm;
+      if (targetNorm) out.transitNames[t.map] = normToRu[targetNorm] || VARIANT_RU[targetNorm] || targetNorm;
       entry.transits.push({
         id: t.id, map: t.map, x: round(t.position.x), y: round(t.position.y, 1), z: round(t.position.z),
         outline: (t.outline || []).map(p => [round(p.x), round(p.z)])

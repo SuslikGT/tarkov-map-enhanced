@@ -104,7 +104,7 @@
       "node_modules/@tesseract.js-data/**"
     ]
   },
-  "fixVersion": 13,
+  "fixVersion": 14,
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/rus": "^1.0.0",
