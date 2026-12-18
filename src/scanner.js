@@ -635,10 +635,17 @@ function clearSum() {
   showOverlay({ state: 'cleared' });
 }
 
+let hotkeysRegistered = false;
 function registerHotkeys() {
-  globalShortcut.unregisterAll();
-  try { globalShortcut.register('F8', () => { toggleEnabled(); }); } catch {}
-  try { globalShortcut.register('F9', () => { clearSum(); }); } catch {}
+  if (hotkeysRegistered) return;
+  hotkeysRegistered = true;
+  // Регистрируем один раз. unregisterAll() внутри обработчика F8 вешает main-процесс.
+  try {
+    if (!globalShortcut.isRegistered('F8')) globalShortcut.register('F8', () => { toggleEnabled(); });
+  } catch {}
+  try {
+    if (!globalShortcut.isRegistered('F9')) globalShortcut.register('F9', () => { clearSum(); });
+  } catch {}
 }
 
 function toggleEnabled() {
@@ -648,10 +655,8 @@ function toggleEnabled() {
 
 function setEnabled(value) {
   enabled = !!value;
-  registerHotkeys();
   if (enabled) {
-    ensureOverlay();
-    getWorker().catch(() => {});
+    // ничего тяжёлого при включении: OCR-воркер и оверлей создаются по первому скану
     refreshGameState();
     ensureHook();
     if (!gameTimer) gameTimer = setInterval(refreshGameState, 5000);
