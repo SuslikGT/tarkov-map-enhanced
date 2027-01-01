@@ -40,10 +40,6 @@ Tarkov Map Enhanced смотрит ваши игровые скриншоты, �
 
 ![История заданий и автоотметка по логам](screenshots/08-quest-log-history.png)
 
-### Настройка автоотметки по логам
-
-![Настройка автоотметки по логам](screenshots/07-quest-log-settings.png)
-
 ---
 
 ## Что умеет
