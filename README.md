@@ -44,10 +44,6 @@ Tarkov Map Enhanced — удобная карта для Windows. Она смо�
 
 ![Настройка автоотметки](screenshots/07-quest-log-settings.png)
 
-### Кнопки этажей в небольшом окне
-
-![Кнопки этажей в небольшом окне](screenshots/09-floor-buttons-small-window.png)
-
 ---
 
 ## Что умеет
