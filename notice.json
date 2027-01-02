@@ -1,0 +1,9 @@
+{
+  "active": true,
+  "id": "test-connection-check-2027-01-02",
+  "mode": "exact",
+  "versions": ["1.0.24.08"],
+  "title": "Проверка связи",
+  "text": "Проверка связи",
+  "button": "Понятно"
+}
